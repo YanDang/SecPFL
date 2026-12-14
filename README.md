@@ -195,15 +195,3 @@ python3 benchmarks/summarize_results.py --root ./experiments/batch2_robustness
 
 ---
 
-## Citation
-
-If you find this repository helpful in your research, please cite:
-
-```bibtex
-@article{cai2026secpfl,
-  title   = {SecPFL: Efficient and Secure Client-Adaptive Federated Fine-Tuning},
-  author  = {Cai, Hui and Zhang, Haojie and Sheng, Biyun and Zhou, Jian and Ye, Mang and Zhu, Yanmin and Xiao, Fu},
-  journal = {IEEE/ACM Transactions on Networking (Under Revision)},
-  year    = {2026}
-}
-```
