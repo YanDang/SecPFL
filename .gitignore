@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Experiment outputs, checkpoints, logs, and local caches
+experiments/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.log
+.job.lock
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
