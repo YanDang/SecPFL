@@ -1,0 +1,8 @@
+method,tau,n,up_mib,down_mib,six_task,six_task_sd,client_mean,client_min,client_variance,mean_selected_round
+FedIT,,3,35.00,35.00,79.03,0.51,83.08,76.83,22.73,4.7
+Variational only,,3,10.94,10.94,77.69,0.18,81.04,74.41,28.12,6.7
+Controller without warm-up,,3,11.21,11.21,76.22,0.34,77.67,68.59,34.09,9.0
+Controller with warm-up,,3,12.17,12.17,78.60,0.22,82.72,77.09,18.65,7.0
+Variational with masking,3,3,4.81,4.81,77.59,0.52,81.69,74.93,26.44,13.3
+SecPFL,2,3,11.19,11.19,78.60,0.26,83.05,75.98,23.40,7.0
+SecPFL,3,3,7.88,7.88,78.33,0.18,82.53,75.66,24.63,8.0

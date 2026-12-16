@@ -1,0 +1,7 @@
+adapter_shape,candidates,dropouts,eligible_slots,upload_mib,download_mib,simulation_s,simulation_s_sd
+Llama-3.2-3B,32,0,1792,37.294,37.295,12.707,0.139
+Llama-3.2-3B,10,0,348,8.591,37.295,2.722,0.073
+Llama-3.2-3B,10,1,348,6.880,37.295,2.452,0.039
+Mistral-7B,32,0,2048,54.550,54.551,15.766,0.221
+Mistral-7B,14,0,674,17.592,54.551,5.042,0.073
+Mistral-7B,14,1,674,14.021,54.551,4.414,0.068

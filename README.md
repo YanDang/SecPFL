@@ -6,14 +6,15 @@ Official PyTorch implementation of **SecPFL**, an efficient, privacy-preserving,
 
 ## Overview
 
-SecPFL jointly addresses **statistical heterogeneity**, **system hardware heterogeneity**, **communication bottlenecks**, and **gradient-leakage privacy threats** in federated LLM fine-tuning through three tightly integrated mechanisms:
+[Experimental results](#experimental-results) · [CSV files and metric definitions](results/README.md) · [Per-seed scores](results/seed_metrics.csv)
 
-1. **Feature-Driven Variational Warm-up (`src/capfl_rff_personalization.py`, `src/capfl_client_training.py`)**: Maps per-layer local hidden-state statistics via Random Fourier Features (RFF) and a compact Strategy MLP into adaptive initial Gamma priors $(\alpha_{l,i}^{\text{init}}, \beta_{l,i}^{\text{init}})$, preventing cold-start representation collapse under extreme Non-IID heterogeneity.
-2. **Budget-Aware Variational Bayesian LoRA Estimation (`src/capfl_variational.py`, `src/capfl_dynamic_sparsification.py`)**: Dynamically prunes layer-wise LoRA ranks via a differentiable Smooth-$L_1$ + closed-form Gamma KL objective while strictly enforcing heterogeneous per-client hardware rank caps $\tilde{r}_{k,l} = \min(r_{\text{stat}}(\boldsymbol{\kappa}_{k,l}), r_{\max}^{(k)})$ with local residual `ErrorCompensationBuffer`.
-3. **Zero-Plaintext Sparsity-Aware Secure Aggregation (`src/secagg_protocol.py`)**:
-   - Retains client-unique / under-shared ranks ($\mathcal{I}_k^{\text{loc}} = \mathcal{I}_k \setminus \mathcal{I}_{\ge \tau}$) strictly on-device (**zero upload**);
-   - Symmetrically encrypts both LoRA factors ($\Delta A_k[n,:], \Delta B_k[:,n]$) for threshold-shared ranks ($n \in \mathcal{I}_{\ge \tau}$, $\tau \ge t + d_{\max} + 2$) **and** controller deltas ($\Delta\omega_k, \Delta\phi_k$) in $\mathbb{Z}_{2^{32}}$ using real **SECP256R1 ECDH + HKDF-SHA256 + AES-256-CTR/ChaCha20 PRG**;
-   - Uses per-round ephemeral $k_{\text{deg}}$-regular Harary graphs ($k_{\text{deg}} = \min(|S_{t,n}|-1, 2\lceil\log_2 |S_{t,n}|\rceil + t + d_{\max})$) relayed over a physical star topology (no P2P links) with $(t_{\text{rec}}, k_{\text{deg}})$-Shamir Secret Sharing over $\mathbb{F}_{2^{127}-1}$ for mid-round dropout recovery.
+SecPFL lets each client choose low-rank updates under an upload budget. A support threshold determines which of those updates can enter a shared sum.
+
+1. **Feature-driven warm-up** initializes the controller and Gamma prior from local hidden-state statistics and gradient sensitivity.
+2. **Rank selection** combines the controller predictions with update magnitudes. A per-client cap limits the number of proposed ranks per layer.
+3. **Support-aware aggregation** masks eligible LoRA slices and controller updates. The strict protocol keeps unsupported values local and leaves support indices visible.
+
+The repository contains the **LLM training simulator**. It averages warm-up states and evolving prior statistics in process. The separate CPU reference implementation also protects those blocks and uses an independent channel for recovery shares. The [CPU results](results/README.md) cover that separate implementation.
 
 ---
 
@@ -24,26 +25,27 @@ SecPFL/
 ├── README.md                              # Documentation & reproducibility guide
 ├── LICENSE                                # MIT License
 ├── requirements.txt                       # Verified Python dependencies
+├── results/                              # Reported metrics, per-seed records and data guide
 ├── src/
 │   ├── main.py                            # Unified FL trainer, 6-benchmark & PFL evaluator
 │   ├── capfl_integrated_model.py          # LoRA (q_proj, v_proj) + RFF/MLP controller wrapper
 │   ├── capfl_variational.py               # Variational Bayesian LoRA + Smooth-L1 + Gamma KL
 │   ├── capfl_rff_personalization.py       # RFF projection & layer-wise hidden-state extractor
-│   ├── capfl_dynamic_sparsification.py    # Hardware rank budget cap & error-feedback buffer
+│   ├── capfl_dynamic_sparsification.py    # Upload rank budget cap & error-feedback buffer
 │   ├── capfl_client_training.py           # Local client training & variational warm-up
 │   ├── capfl_server_aggregation.py        # Subgroup-normalized aggregation & SecAgg driver
-│   ├── secagg_protocol.py                 # Production Z_{2^32} SecAgg + Harary + Shamir SSS
+│   ├── secagg_protocol.py                 # Training simulator with masking and dropout recovery
 │   ├── baselines.py                       # FedIT, FFA-LoRA, FedEx-LoRA, LoRA-FAIR, FLoRA, HetLoRA, FlexLoRA
 │   └── capfl_final_test.py                # Standardized 6-benchmark MCQ / BoolQ / WinoGrande evaluation
 ├── benchmarks/
-│   ├── run_accuracy_suite.py              # Multi-GPU suite launcher for all paper tables
+│   ├── run_accuracy_suite.py              # Multi-GPU suite launcher for training experiments
 │   ├── run_crypto_microbench.py           # Pure-CPU cryptographic micro-benchmarks (Exp 1-4, N=10..200)
 │   ├── run_wallclock_profile.py           # CUDA-synchronized per-round wall-clock breakdown
 │   └── summarize_results.py               # Multi-seed Mean +/- Std table aggregator
 ├── tests/
 │   └── verify_protocol.py                 # Unit tests for Theorem 1/2, Shamir recovery, budget cap, CrossErr
 └── scripts/
-    └── reproduce_all.sh                   # End-to-end reproduction script
+    └── reproduce_all.sh                   # Launcher for the bundled benchmark suites
 ```
 
 ---
@@ -85,9 +87,11 @@ python3 tests/verify_protocol.py
 
 ---
 
-## Reproducing Paper Experiments
+## Running the benchmark suites
 
-All main experiments use **$N = 10$ clients**, **`Client Fraction = 0.5`** (5 active clients/round), **LoRA rank $r = 32$** on `["q_proj", "v_proj"]`, **`AdamW`**, **15 communication rounds**, **semantic-topic clustering Dirichlet Non-IID partitioning** ($\alpha = 0.5$ default; $\alpha \in \{0.3, 0.5, 0.7\}$ for robustness), and **3 independent random seeds (`42, 41, 43`)**.
+The main federated experiments use five of ten clients per round, LoRA rank 32 on the query and value projections, AdamW, one local epoch and up to 15 rounds. Semantic partitions use a Dirichlet concentration of 0.5 by default. The training sets contain 9,741 CommonsenseQA and 4,957 OpenBookQA examples.
+
+The commands below launch individual studies. Some suites also generate historical configurations. Use [the per-seed data](results/seed_metrics.csv) to identify the comparisons in the paper. The CPU microbenchmark exercises the bundled simulator. Tables XI–XIII use the separate reference implementation.
 
 ### 1. Pure-CPU Cryptographic Micro-Benchmarks (Topology vs. Sparsity Decoupling, $N \in \{10, 50, 100, 200\}$, Overlap Sweep, Dropout Recovery)
 
@@ -96,36 +100,38 @@ python3 benchmarks/run_crypto_microbench.py
 ```
 Outputs JSON and Markdown reports to `./experiments/crypto_microbench/`.
 
-### 2. End-to-End Per-Round Wall-Clock Overhead Breakdown (4G 10 Mbps / WiFi 50 Mbps / 5G 100 Mbps)
+### 2. Local processing profile and modeled link times
 
 ```bash
 python3 benchmarks/run_wallclock_profile.py --models llama3b,mistral7b --gpu 0
 ```
 Outputs breakdown reports to `./experiments/wallclock_profile/`.
 
-### 3. Main Full-Rank Benchmarks (Llama-3.2-3B & Mistral-7B, 3 Seeds)
+### 3. Main training examples (allocated rank 32)
 
 ```bash
 # Single-run examples:
-# Llama-3.2-3B SecPFL (tau=3, collusion-tolerant, ~7.97 MB/round)
+# Llama-3.2-3B SecPFL (tau=3)
 python3 src/main.py --method secpfl --model llama3b --gpu 0 --seed 42 \
   --rounds 15 --dirichlet_alpha 0.5 --base_ratio 0.3125 --lr 5.0e-5 --alpha_f 0.001 --tau 3
 
-# Llama-3.2-3B SecPFL (tau=2, semi-honest server, ~11.23 MB/round)
+# Llama-3.2-3B SecPFL (tau=2)
 python3 src/main.py --method secpfl --model llama3b --gpu 0 --seed 42 \
   --rounds 15 --dirichlet_alpha 0.5 --base_ratio 0.3125 --lr 5.0e-5 --alpha_f 0.001 --tau 2
 
-# Mistral-7B SecPFL (tau=3, ~17.86 MB/round)
+# Mistral-7B SecPFL (tau=3)
 python3 src/main.py --method secpfl --model mistral7b --gpu 0 --seed 42 \
   --rounds 15 --dirichlet_alpha 0.5 --base_ratio 0.4375 --lr 1.0e-5 --alpha_f 0.005 --select_by val_acc --tau 3
 
-# Full multi-seed suites (auto-skips completed runs):
+# Multi-seed suites (includes additional configurations)
 python3 benchmarks/run_accuracy_suite.py --suite batch1_multiseed_gap --gpus 0,1 --seeds 42,41,43 --rounds 15
 python3 benchmarks/run_accuracy_suite.py --suite batch1_llama_secpfl_tau2 --gpus 0 --seeds 42,41,43 --rounds 15
 python3 benchmarks/run_accuracy_suite.py --suite batch1_mistral_fullrank_ms --gpus 0,1 --seeds 42,41,43 --rounds 15
 ```
 
-### 4. System Heterogeneity / Tiered Rank Budgets ($r_{\max}^{(k)} \in \{4, 8, 16, 32\}$)
+The main Llama baselines use the common initial step size of `5e-5`. Table IV uses the dense `ablation_base` runs from the ablation suite for Llama FedIT. Exclude the additional `lr1p5e5` sweep from this comparison.
+
+### 4. Tiered upload budgets ($r_{\max}^{(k)} \in \{4, 8, 16, 32\}$)
 
 ```bash
 # SecPFL-Budget vs. HetLoRA, FlexLoRA, and FLoRA (NeurIPS 2024)
@@ -147,7 +153,9 @@ python3 benchmarks/run_accuracy_suite.py --suite batch2_ablation_tau2 --gpus 0 -
 python3 benchmarks/run_accuracy_suite.py --suite batch2_robustness --gpus 0,1 --seeds 42,41,43 --rounds 15
 ```
 
-### 7. Summarize Multi-Seed Tables
+The semantic partition study uses three seeds. The dropout stress test uses the first seed in the list (42) with all ten clients selected before exclusions.
+
+### 7. Summarize local runs
 
 ```bash
 python3 benchmarks/summarize_results.py --root ./experiments/batch1_aligned
@@ -157,41 +165,70 @@ python3 benchmarks/summarize_results.py --root ./experiments/batch2_robustness
 
 ---
 
-## Reference Experimental Results (3-Seed Mean ± Std)
+## Experimental results
 
-### Full-Rank Main Tables ($r = 32$, Semantic Dirichlet $\alpha = 0.5$, Default Prior $\alpha_g = 1, \beta_g = 1$)
+The [data directory](results/README.md) covers Tables IV–XIII. The training values below are means for seeds 41, 42 and 43. The ± term is the sample standard deviation. Centralized Mistral is a single reference run with seed 42. Client scores measure answer-token accuracy after adaptation. All methods share the CSQA validation questions for selection and reporting.
 
-| Backbone | Method | Comm. (MB) $\downarrow$ | 6-Bench Avg (%) $\uparrow$ | PFL Mean (%) $\uparrow$ | Worst-Client (%) $\uparrow$ |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **Llama-3.2-3B** | Centralized LoRA (upper bound) | — | `79.01` | — | — |
-| | CA-PFL (plaintext) | `11.79` | `78.83 ± 0.23` | `82.71` | `74.82` |
-| | **SecPFL ($\tau = 2$, semi-honest)** | **`11.23`** (`-67.9%`) | **`78.60 ± 0.27`** | **`83.07`** | **`75.49`** |
-| | **SecPFL ($\tau = 3$, collusion-tol.)** | **`7.97`** (`-77.2%`) | **`78.35 ± 0.33`** | `82.64` | `75.29` |
-| | FedEx-LoRA / FedIT / LoRA-FAIR | `35.00` | `78.06 / 78.01 / 77.97` | `82.01–82.30` | `75.21–75.55` |
-| | FLoRA ($r=32$) / FFA-LoRA | `35.00 / 14.00` | `77.37 / 77.34` | `80.67 / 80.32` | `72.85 / 73.19` |
-| **Mistral-7B** | Centralized LoRA (upper bound) | — | `84.45` | — | — |
-| | **SecPFL ($\tau = 3$, collusion-tol.)** | **`17.86`** (`-65.6%`) | **`84.36 ± 0.28`** | **`86.53`** | **`81.10`** |
-| | CA-PFL (plaintext) | `17.66` | `83.81 ± 0.65` | `85.95` | `79.87` |
-| | FedEx-LoRA / LoRA-FAIR / FedIT / FLoRA | `52.00` | `83.64 / 83.55 / 83.54 / 83.54` | `85.20–85.35` | `78.92–79.29` |
-| | FFA-LoRA | `20.00` | `83.52 ± 0.10` | `84.97` | `78.74` |
+### Main comparisons (Tables IV and V)
 
-### Heterogeneous Hardware Rank Budgets ($r_{\max}^{(k)} \in \{4, 8, 16, 32\}$, 3 Seeds)
+| Backbone | Method | Up (MiB) | Down (MiB) | Six-task mean (%) | Client mean (%) | Worst client (%) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| Llama-3.2-3B | Centralized LoRA | — | — | 78.99 ± 0.34 | — | — |
+| Llama-3.2-3B | FLoRA | 35.00 | 175.00 | 78.38 ± 0.36 | 82.06 | 75.15 |
+| Llama-3.2-3B | FedIT | 35.00 | 35.00 | 79.03 ± 0.51 | 83.08 | 76.83 |
+| Llama-3.2-3B | FFA-LoRA | 14.00 | 14.00 | 78.05 ± 0.08 | 81.73 | 74.81 |
+| Llama-3.2-3B | FedEx-LoRA | 35.00 | 35.00 | 78.99 ± 0.36 | 83.35 | 76.30 |
+| Llama-3.2-3B | LoRA-FAIR | 35.00 | 35.00 | 79.12 ± 0.40 | 82.98 | 76.59 |
+| Llama-3.2-3B | CA-PFL | 11.79 | 11.79 | 78.83 ± 0.23 | 82.71 | 74.82 |
+| Llama-3.2-3B | SecPFL (τ = 2) | 11.23 | 11.23 | 78.60 ± 0.27 | 83.07 | 75.49 |
+| Llama-3.2-3B | SecPFL (τ = 3) | 7.97 | 7.97 | 78.35 ± 0.33 | 82.64 | 75.29 |
+| Mistral-7B | Centralized LoRA | — | — | 84.45 | — | — |
+| Mistral-7B | FLoRA | 52.00 | 260.00 | 83.54 ± 0.20 | 85.20 | 78.92 |
+| Mistral-7B | FedIT | 52.00 | 52.00 | 83.54 ± 0.16 | 85.33 | 79.20 |
+| Mistral-7B | FFA-LoRA | 20.00 | 20.00 | 83.52 ± 0.10 | 84.97 | 78.74 |
+| Mistral-7B | FedEx-LoRA | 52.00 | 52.00 | 83.64 ± 0.12 | 85.35 | 79.29 |
+| Mistral-7B | LoRA-FAIR | 52.00 | 52.00 | 83.55 ± 0.12 | 85.31 | 79.06 |
+| Mistral-7B | CA-PFL | 17.66 | 17.66 | 83.81 ± 0.65 | 85.95 | 79.87 |
+| Mistral-7B | SecPFL (τ = 3) | 17.86 | 17.86 | 84.36 ± 0.28 | 86.53 | 81.10 |
 
-| Backbone | Method | Comm. (MB) $\downarrow$ | 6-Bench Avg (%) $\uparrow$ | PFL Mean (%) $\uparrow$ |
-| :--- | :--- | :---: | :---: | :---: |
-| **Llama-3.2-3B** | **SecPFL-Budget** | **`5.95`** (`-57.8%`) | **`78.48 ± 0.52`** | **`82.76`** |
-| | FlexLoRA / FLoRA / HetLoRA | `13.90–14.10` | `78.08 / 77.52 / 77.39` | `80.86–82.05` |
-| **Mistral-7B** | **SecPFL-Budget** | **`8.49`** (`-58.8%`) | **`83.25 ± 0.14`** | **`85.46`** |
-| | HetLoRA / FlexLoRA / FLoRA | `20.60–20.96` | `83.10 / 83.05 / 82.52` | `84.22–85.42` |
+At τ = 3, SecPFL reduces modeled upload relative to FedIT by **77.2% on Llama** and **65.7% on Mistral**. The six-task means change by −0.68 and +0.82 percentage points, respectively. Main Mistral SecPFL and centralized Mistral use validation answer-token accuracy for checkpoint selection. Other main selections coincide with minimum validation loss.
 
-### Pure-CPU Cryptographic Scalability (Llama-3.2-3B, Intel Xeon Gold 6258R, Real ECDH + AES-CTR + Shamir SSS)
+Up and down are modeled MiB per selected client. The training simulator assumes symmetric traffic for CA-PFL and SecPFL. The latency study below gives the cost of downloading the full state. See [per-task scores and client statistics](results/performance.csv) and [factor aggregation discrepancies](results/factor_error.csv).
 
-| Clients $N$ | Harary Degree $k_{\text{deg}}$ | Complete-Graph Dense ($O(N)$) | **SecPFL ($r=8/32 + \text{ctrl}$, $O(\log N)$)** | Speedup | Max Recon. Error |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| `10` ($t=1$) | `9` | `822.79 ms` | **`196.96 ms`** (`0.20 s`) | **`4.18×`** | `3.8e-6` |
-| `50` ($t=2$) | `14` | `6,948.92 ms` | **`273.57 ms`** (`0.27 s`) | **`25.40×`** | `3.8e-6` |
-| `100` ($t=2$) | `16` | `9,795.29 ms` | **`313.32 ms`** (`0.31 s`) | **`31.26×`** | `3.8e-6` |
-| `200` ($t=2$) | `18` | `18,558.29 ms` | **`365.42 ms`** (`0.37 s`) | **`50.79×`** | `3.8e-6` |
+### Tiered rank budgets (Table VI)
 
----
+The ten clients receive caps of 4, 8, 16, 32, 4, 8, 16, 32, 4 and 8. SecPFL caps uploads. The comparison methods also constrain training ranks.
 
+| Backbone | Method | Up (MiB) | Down (MiB) | Six-task mean (%) | Client mean (%) | Worst client (%) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| Llama-3.2-3B | FLoRA | 14.10 | 70.49 | 77.52 ± 0.12 | 80.86 | 72.73 |
+| Llama-3.2-3B | HetLoRA | 13.90 | 13.90 | 77.39 ± 0.57 | 81.68 | 74.47 |
+| Llama-3.2-3B | FlexLoRA | 14.10 | 14.10 | 78.08 ± 0.26 | 82.05 | 75.65 |
+| Llama-3.2-3B | SecPFL (τ = 3) | 5.95 | 5.95 | 78.48 ± 0.52 | 82.76 | 76.55 |
+| Mistral-7B | FLoRA | 20.60 | 102.99 | 82.52 ± 0.42 | 84.22 | 78.31 |
+| Mistral-7B | HetLoRA | 20.60 | 20.60 | 83.10 ± 0.97 | 84.85 | 79.58 |
+| Mistral-7B | FlexLoRA | 20.96 | 20.96 | 83.05 ± 0.31 | 85.42 | 80.27 |
+| Mistral-7B | SecPFL (τ = 3) | 8.49 | 8.49 | 83.25 ± 0.14 | 85.46 | 80.06 |
+
+These are exploratory results. The training simulator used a common candidate set for empty supports in 9 of 86 budget rounds. The strict protocol skips empty supports. No fallback occurred in the [135 main SecPFL rounds](results/support.csv).
+
+### Llama component and heterogeneity studies (Tables VIII and IX)
+
+The [seven ablation configurations](results/ablation.csv) include dense, sparse, warm-up and masked variants. With the restrictive prior, adding warm-up to the plaintext controller changes the six-task mean from 76.22% to 78.60% and the worst-client score from 68.59% to 77.09%. The [semantic heterogeneity results](results/semantic_heterogeneity.csv) cover three Dirichlet concentrations.
+
+### Modeled steady-state time (Table X)
+
+Each entry is the per-client speedup relative to FedIT. Values above 1 indicate shorter predicted time. These estimates combine [local processing](results/local_time.csv) and [communication time](results/client_latency.csv) at equal uplink and downlink rates.
+
+| Backbone | SecPFL (τ = 3) | Up (MiB) | Down (MiB) | 10 Mbps | 50 Mbps | 100 Mbps |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| Llama-3.2-3B | Full download | 7.97 | 37.29 | 1.17× | 0.90× | 0.84× |
+| Llama-3.2-3B | Symmetric estimate | 7.97 | 7.97 | 1.76× | 1.02× | 0.90× |
+| Mistral-7B | Full download | 17.86 | 54.54 | 1.09× | 0.90× | 0.87× |
+| Mistral-7B | Symmetric estimate | 17.86 | 17.86 | 1.39× | 0.97× | 0.90× |
+
+### CPU reference checks (Tables XI–XIII)
+
+The [model-sized simulation](results/cpu_aggregation.csv) uses synthetic adapter-shaped inputs for five clients. At zero dropouts, sparse aggregation takes 2.722 ± 0.073 s for Llama and 5.042 ± 0.073 s for Mistral. The times cover all clients, the relay and the integer check on one CPU thread. They exclude network transfer and model training.
+
+All [40 recovery trials](results/cpu_recovery.csv) recovered the integer sums exactly. The [digits training controls](results/cpu_training.csv) include seed-level counts for 360 held-out examples. Separate short tests with real Llama and Mistral checkpoints verified the warm-up and two rounds per model, with all six protected sums matching direct integer addition.

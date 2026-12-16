@@ -1,0 +1,19 @@
+backbone,scenario,local_s,up_mib,down_mib,mbps,seconds,speedup
+Llama-3.2-3B,FedIT,27.3,35,35,10,86.02,1.00
+Llama-3.2-3B,FedIT,27.3,35,35,50,39.04,1.00
+Llama-3.2-3B,FedIT,27.3,35,35,100,33.17,1.00
+Llama-3.2-3B,Full download,35.6,7.97,37.29,10,73.57,1.17
+Llama-3.2-3B,Full download,35.6,7.97,37.29,50,43.19,0.90
+Llama-3.2-3B,Full download,35.6,7.97,37.29,100,39.40,0.84
+Llama-3.2-3B,Symmetric estimate,35.6,7.97,7.97,10,48.97,1.76
+Llama-3.2-3B,Symmetric estimate,35.6,7.97,7.97,50,38.27,1.02
+Llama-3.2-3B,Symmetric estimate,35.6,7.97,7.97,100,36.94,0.90
+Mistral-7B,FedIT,66.13,52,52,10,153.37,1.00
+Mistral-7B,FedIT,66.13,52,52,50,83.58,1.00
+Mistral-7B,FedIT,66.13,52,52,100,74.85,1.00
+Mistral-7B,Full download,80.28,17.86,54.54,10,141.01,1.09
+Mistral-7B,Full download,80.28,17.86,54.54,50,92.43,0.90
+Mistral-7B,Full download,80.28,17.86,54.54,100,86.35,0.87
+Mistral-7B,Symmetric estimate,80.28,17.86,17.86,10,110.24,1.39
+Mistral-7B,Symmetric estimate,80.28,17.86,17.86,50,86.27,0.97
+Mistral-7B,Symmetric estimate,80.28,17.86,17.86,100,83.28,0.90

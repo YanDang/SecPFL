@@ -1,0 +1,3 @@
+backbone,fedit_s,other_training_delta_s,rff_mlp_s,variational_s,sparsification_s,aggregation_sim_s,secpfl_total_s
+Llama-3.2-3B,27.300,5.520,0.052,1.870,0.114,0.744,35.600
+Mistral-7B,66.130,8.315,0.108,4.600,0.145,0.982,80.280

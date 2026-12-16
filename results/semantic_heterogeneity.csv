@@ -1,0 +1,7 @@
+dirichlet_alpha,method,tau,n,six_task,six_task_sd,client_mean,client_mean_sd,client_min,client_min_sd,client_variance,client_variance_sd,client_weighted_variance,client_weighted_variance_sd
+0.3,CA-PFL without warm-up,,3,76.11,0.57,78.49,2.58,69.94,1.73,46.37,35.16,29.18,9.07
+0.3,SecPFL,3,3,78.23,0.25,84.05,1.32,76.11,1.33,35.10,19.49,19.85,6.27
+0.5,CA-PFL without warm-up,,3,76.22,0.34,77.67,2.09,68.59,1.26,34.09,12.82,27.73,10.02
+0.5,SecPFL,3,3,78.33,0.18,82.53,2.04,75.66,1.03,24.63,21.32,15.92,6.62
+0.7,CA-PFL without warm-up,,3,75.96,0.28,75.90,0.88,69.28,1.39,22.95,4.15,18.76,5.41
+0.7,SecPFL,3,3,78.54,0.09,82.16,0.23,76.43,0.58,15.18,2.52,12.53,3.40

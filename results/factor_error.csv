@@ -1,0 +1,14 @@
+backbone,method,tau,cross_error,source,additive_factor_sum
+Llama-3.2-3B,FLoRA,,0,algebraic,no
+Llama-3.2-3B,FedIT,,0.0151,logged,yes
+Llama-3.2-3B,FFA-LoRA,,0.0000,logged,yes
+Llama-3.2-3B,FedEx-LoRA,,0,algebraic,no
+Llama-3.2-3B,LoRA-FAIR,,0.0146,logged,no
+Llama-3.2-3B,SecPFL,2,0.0207,logged,yes
+Llama-3.2-3B,SecPFL,3,0.0225,logged,yes
+Mistral-7B,FLoRA,,0,algebraic,no
+Mistral-7B,FedIT,,0.0074,logged,yes
+Mistral-7B,FFA-LoRA,,0.0000,logged,yes
+Mistral-7B,FedEx-LoRA,,0,algebraic,no
+Mistral-7B,LoRA-FAIR,,0.0074,logged,no
+Mistral-7B,SecPFL,3,0.0054,logged,yes

@@ -1,0 +1,7 @@
+method,correct_seed41,correct_seed42,correct_seed43,total_per_seed,accuracy,accuracy_sd,discrepancy
+Static rank 4,268,260,241,360,71.20,3.85,
+Static rank 8,315,318,317,360,87.96,0.42,
+Cold,300,309,308,360,84.91,1.37,0.02241
+Controller only,294,298,299,360,82.50,0.73,0.02289
+Energy ranking,292,315,305,360,84.44,3.20,0.02595
+Full,308,309,307,360,85.56,0.28,0.02288
