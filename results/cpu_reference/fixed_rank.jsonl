@@ -1,0 +1,6 @@
+{"seed": 41, "rank": 4, "train": 1437, "test": 360, "correct": 268, "rounds": 12, "integer_residual": 0}
+{"seed": 41, "rank": 8, "train": 1437, "test": 360, "correct": 315, "rounds": 12, "integer_residual": 0}
+{"seed": 42, "rank": 4, "train": 1437, "test": 360, "correct": 260, "rounds": 12, "integer_residual": 0}
+{"seed": 42, "rank": 8, "train": 1437, "test": 360, "correct": 318, "rounds": 12, "integer_residual": 0}
+{"seed": 43, "rank": 4, "train": 1437, "test": 360, "correct": 241, "rounds": 12, "integer_residual": 0}
+{"seed": 43, "rank": 8, "train": 1437, "test": 360, "correct": 317, "rounds": 12, "integer_residual": 0}

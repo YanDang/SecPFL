@@ -1,0 +1,4 @@
+{"alias": "llama3b", "round": 1, "eligible": 548, "skipped": 0, "up": 11.911443710327148, "down": 37.29535675048828, "discrepancy": 0.0, "integer_residual": 0}
+{"alias": "llama3b", "round": 2, "eligible": 560, "skipped": 0, "up": 13.059881210327148, "down": 37.29535675048828, "discrepancy": 0.0015509185261253459, "integer_residual": 0}
+{"alias": "mistral7b", "round": 1, "eligible": 890, "skipped": 0, "up": 23.553271102905274, "down": 54.55133819580078, "discrepancy": 0.0, "integer_residual": 0}
+{"alias": "mistral7b", "round": 2, "eligible": 894, "skipped": 0, "up": 24.843114852905273, "down": 54.55133819580078, "discrepancy": 0.00014902997825953364, "integer_residual": 0}

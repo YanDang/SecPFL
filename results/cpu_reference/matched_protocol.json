@@ -1,0 +1,242 @@
+[
+  {
+    "seed": 41,
+    "clients": 5,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 42,
+    "clients": 5,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 43,
+    "clients": 5,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 44,
+    "clients": 5,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 45,
+    "clients": 5,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 41,
+    "clients": 5,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 42,
+    "clients": 5,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 43,
+    "clients": 5,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 44,
+    "clients": 5,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 45,
+    "clients": 5,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 41,
+    "clients": 10,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 42,
+    "clients": 10,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 43,
+    "clients": 10,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 44,
+    "clients": 10,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 45,
+    "clients": 10,
+    "drops": 0,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 41,
+    "clients": 10,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 42,
+    "clients": 10,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 43,
+    "clients": 10,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 44,
+    "clients": 10,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 45,
+    "clients": 10,
+    "drops": 1,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 41,
+    "clients": 10,
+    "drops": 2,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 42,
+    "clients": 10,
+    "drops": 2,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 43,
+    "clients": 10,
+    "drops": 2,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 44,
+    "clients": 10,
+    "drops": 2,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 45,
+    "clients": 10,
+    "drops": 2,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 41,
+    "clients": 10,
+    "drops": 3,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 42,
+    "clients": 10,
+    "drops": 3,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 43,
+    "clients": 10,
+    "drops": 3,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 44,
+    "clients": 10,
+    "drops": 3,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  },
+  {
+    "seed": 45,
+    "clients": 10,
+    "drops": 3,
+    "coordinates": 1408,
+    "changed": 0,
+    "max_error": 0.0
+  }
+]

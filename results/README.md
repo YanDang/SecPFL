@@ -1,6 +1,6 @@
 # SecPFL experiment data
 
-These files contain the reported numerical results and selected-checkpoint metrics for the journal experiments. Table numbers refer to the revised manuscript. All files are UTF-8 CSVs. Empty cells mean that a quantity is inapplicable, unavailable or absent from the corresponding table. A measured zero is written as a number.
+These files contain the reported numerical results and selected-checkpoint metrics for the journal experiments. Table numbers refer to the revised manuscript. The tables are UTF-8 CSVs. The [raw CPU records](cpu_reference/) contain server and audit outputs. See the [CPU guide](../cpu_reference/README.md) for the corresponding drivers and record formats. Empty cells mean that a quantity is inapplicable, unavailable or absent from the corresponding table. A measured zero is written as a number.
 
 ## Data files
 

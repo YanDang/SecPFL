@@ -10,9 +10,9 @@ Quantifies exact CUDA-synchronized per-round wall-clock costs on Llama-3.2-3B & 
        - Dynamic rank-aligned sparsification + error-feedback buffer
        - Real Z_{2^32} cryptographic masking (ECDH + AES-256-CTR + Shamir SSS)
   3. End-to-end round latency (Local Compute + Network Uplink/Downlink at 10 / 50 / 100 Mbps)
-     proving that SecPFL's communication savings vastly outweigh its tiny local RFF+MLP+SecAgg cost.
+     Sensitivity model with fixed payloads, not a network measurement.
 
-Saves outputs to: ./experiments/wallclock_profile/ (or $SECPFL_EXP_ROOT/wallclock_profile/)
+Outputs go to $SECPFL_EXP_ROOT/wallclock_profile (default ./experiments/wallclock_profile).
 """
 
 import argparse
@@ -25,14 +25,14 @@ from pathlib import Path
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("OMP_NUM_THREADS", "4")
 
-import numpy as np
 import torch
 import torch.optim as optim
 from torch.utils.data import DataLoader
 from transformers import AutoConfig, AutoTokenizer, DataCollatorForSeq2Seq
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT / "src"))
+REPO_ROOT = Path(__file__).resolve().parents[1]
+# Use the same protocol and latency helper as the server's reference profile.
+sys.path[:0] = [str(REPO_ROOT / "cpu_reference"), str(REPO_ROOT / "src")]
 from capfl_dynamic_sparsification import (
     ErrorCompensationBuffer,
     compute_sparse_update_with_error_feedback,
@@ -40,7 +40,8 @@ from capfl_dynamic_sparsification import (
 from capfl_integrated_model import LlamaWithCAFLHead, default_lora_alpha_for_model
 from capfl_variational import compute_smooth_l1_loss, extract_lora_B_matrices
 from main import MODEL_ALIASES, preprocess_datasets, set_all_seeds
-from secagg_protocol import ClientCryptoIdentity, SecPFLCryptoOrchestrator
+from secagg_protocol import SecPFLCryptoOrchestrator
+from round_audit import latency
 
 
 def _sync(device):
@@ -53,7 +54,7 @@ def profile_backbone(model_alias: str, num_batches: int = 80, seed: int = 42):
     model_path = MODEL_ALIASES[model_alias]
     is_mistral = "mistral" in model_alias.lower()
     bs = 4 if is_mistral else 8
-    lr = 7.5e-6 if is_mistral else 7.0e-5
+    lr = 1.0e-5 if is_mistral else 5.0e-5
     lora_alpha = default_lora_alpha_for_model(model_path)
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
@@ -223,7 +224,7 @@ def profile_backbone(model_alias: str, num_batches: int = 80, seed: int = 42):
         initial_state=init_state,
         kappa=kappa,
         error_buffer=err_buf,
-        base_ratio=0.3125,
+        base_ratio=0.4375 if is_mistral else 0.3125,
         include_controller=True,
     )
     _sync(device)
@@ -231,7 +232,7 @@ def profile_backbone(model_alias: str, num_batches: int = 80, seed: int = 42):
 
     # ---- Phase D: Real Z_{2^32} SecAgg (5 active clients, k_deg=4, tau=3) ----
     crypto = SecPFLCryptoOrchestrator(tau=3, k_deg=4, t_rec=2)
-    ids_map = {i: ClientCryptoIdentity(i) for i in range(5)}
+    sparse_upd.update({"prior.alpha":last_a, "prior.beta":last_b})
     active_by_c = {i: active_ranks for i in range(5)}
     upds_by_c = {i: sparse_upd for i in range(5)}
     sizes_by_c = {i: 1200 for i in range(5)}
@@ -242,7 +243,7 @@ def profile_backbone(model_alias: str, num_batches: int = 80, seed: int = 42):
         round_idx=0,
         client_updates_by_id=upds_by_c,
         client_data_sizes=sizes_by_c,
-        identities=ids_map,
+        identities=None,
         phase1_info=p1,
         surviving_clients=[0, 1, 2, 3, 4],
     )
@@ -264,18 +265,24 @@ def profile_backbone(model_alias: str, num_batches: int = 80, seed: int = 42):
     overhead_s = sec_local_total_s - base_epoch_s
     overhead_pct = (overhead_s / max(base_epoch_s, 1e-6)) * 100.0
 
-    # Communication latency comparison (bidirectional uplink + downlink in MB -> seconds at 10/50/100 Mbps)
-    # Synced to final 3-seed Main Table communication volumes (Llama-3.2-3B: 7.97 MB, Mistral-7B: 17.86 MB)
-    dense_mb = 52.00 if is_mistral else 35.00
-    secpfl_mb = 17.86 if is_mistral else 7.97
+    # Communication latency comparison (bidirectional uplink + downlink in MiB -> seconds at 10/50/100 Mbps)
+    # Synced to final 3-seed Main Table communication volumes (Llama-3.2-3B: 7.97 MiB, Mistral-7B: 17.86 MiB)
+    dense_mib = 52.00 if is_mistral else 35.00
+    secpfl_mib = 17.86 if is_mistral else 7.97
+    secpfl_down = 54.54 if is_mistral else 37.29
     net_table = {}
     for bw_mbps in (10, 50, 100):
-        # 1 MB = 8 Mbits; bidirectional (up + down) = 2 * payload
-        t_net_dense = (2.0 * dense_mb * 8.0) / float(bw_mbps)
-        t_net_secpfl = (2.0 * secpfl_mb * 8.0) / float(bw_mbps)
+        # Main comparison assumes full FP32 state downlink.
+        t_net_dense = latency(0, dense_mib, dense_mib, bw_mbps)
+        t_net_secpfl = latency(0, secpfl_mib, secpfl_down, bw_mbps)
+        symmetric_net = latency(0, secpfl_mib, secpfl_mib, bw_mbps)
+        symmetric_total = sec_local_total_s + symmetric_net
         e2e_dense = base_epoch_s + t_net_dense
         e2e_secpfl = sec_local_total_s + t_net_secpfl
         net_table[f"{bw_mbps}Mbps"] = {
+            "symmetric_network_s": round(symmetric_net, 2),
+            "symmetric_total_s": round(symmetric_total, 2),
+            "symmetric_speedup": round(e2e_dense / symmetric_total, 3),
             "net_dense_s": round(t_net_dense, 2),
             "net_secpfl_s": round(t_net_secpfl, 2),
             "e2e_dense_s": round(e2e_dense, 2),
@@ -303,24 +310,29 @@ def profile_backbone(model_alias: str, num_batches: int = 80, seed: int = 42):
         "secpfl_local_total_s": round(sec_local_total_s, 2),
         "local_overhead_s": round(overhead_s, 2),
         "local_overhead_pct": round(overhead_pct, 2),
-        "dense_comm_mb": dense_mb,
-        "secpfl_comm_mb": secpfl_mb,
+        "dense_comm_mib": dense_mib,
+        "secpfl_upload_mib": secpfl_mib,
+        "secpfl_full_download_mib": secpfl_down,
         "end_to_end_by_bandwidth": net_table,
     }
 
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--models", default="llama3b,mistral7b", help="Comma-separated backbone aliases")
     p.add_argument("--gpu", type=str, default="0")
     p.add_argument("--batches", type=int, default=60)
     args = p.parse_args()
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    if not models or any(m not in MODEL_ALIASES for m in models) or args.batches < 1:
+        p.error("use llama3b and/or mistral7b and a positive batch count")
     os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu
 
-    out_dir = Path(os.environ.get("SECPFL_EXP_ROOT", str(REPO_ROOT / "experiments"))) / "wallclock_profile"
+    out_dir = Path(os.environ.get("SECPFL_EXP_ROOT", REPO_ROOT / "experiments")) / "wallclock_profile"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     results = []
-    for m in ("llama3b", "mistral7b"):
+    for m in models:
         print(f"\nProfiling {m} on GPU {args.gpu} ({args.batches} measured batches)...")
         r = profile_backbone(m, num_batches=args.batches)
         results.append(r)
@@ -345,17 +357,28 @@ def main():
         )
     md += [
         "",
-        "## End-to-End Round Latency (Local Compute + Bidirectional Transmission)",
-        "| Backbone | Bandwidth | FedIT Net (s) | SecPFL Net (s) | FedIT E2E (s) | SecPFL E2E (s) | Net Saved (s) | E2E Speedup |",
-        "|---|---|---:|---:|---:|---:|---:|---:|",
+        "## Table X(b) modeled round latency",
+        "",
+        "Transfer time in seconds is 8.388608 × (upload MiB + download MiB) / Mbps.",
+        "The symmetric estimate sets the download equal to the upload.",
+        "",
+        "| Backbone | Scenario | Link | Up (MiB) | Down (MiB) | Transfer (s) | Total (s) | Speedup vs FedIT |",
+        "|---|---|---|---:|---:|---:|---:|---:|",
     ]
     for r in results:
+        dense, up = r["dense_comm_mib"], r["secpfl_upload_mib"]
         for bw, vals in r["end_to_end_by_bandwidth"].items():
-            md.append(
-                f"| {r['backbone']} | {bw} | {vals['net_dense_s']:.2f} | {vals['net_secpfl_s']:.2f} | "
-                f"{vals['e2e_dense_s']:.2f} | {vals['e2e_secpfl_s']:.2f} | "
-                f"{vals['net_saving_s']:.2f} | **{vals['e2e_speedup']:.2f}×** |"
-            )
+            for scenario, upload, download, net, total, speedup in [
+                ("FedIT", dense, dense, vals["net_dense_s"], vals["e2e_dense_s"], 1.0),
+                ("Full download", up, r["secpfl_full_download_mib"], vals["net_secpfl_s"],
+                 vals["e2e_secpfl_s"], vals["e2e_speedup"]),
+                ("Symmetric estimate", up, up, vals["symmetric_network_s"],
+                 vals["symmetric_total_s"], vals["symmetric_speedup"]),
+            ]:
+                md.append(
+                    f"| {r['backbone']} | {scenario} | {bw} | {upload:.2f} | {download:.2f} | "
+                    f"{net:.2f} | {total:.2f} | {speedup:.2f}× |"
+                )
 
     with open(out_dir / "wallclock_profile_report.md", "w", encoding="utf-8") as f:
         f.write("\n".join(md) + "\n")

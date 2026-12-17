@@ -1,17 +1,13 @@
-"""
-Multi-GPU (10x RTX 3090) Parallel Experiment Queue & Launcher for SecPFL Accuracy Suites.
+"""Launch a training suite on Linux or preview its commands on any platform.
 
-Usage examples:
-  python run_accuracy_suite.py --suite batch1_llama_core --gpus 0,1,2,3,4,5,6,7,8,9 --seeds 41,42,43
-  python run_accuracy_suite.py --suite batch1_llama_all  --gpus 0,1,2,3,4,5,6,7,8,9 --seeds 41,42,43
-  python run_accuracy_suite.py --suite batch2_ablation   --gpus 0,1,2,3,4,5,6,7,8,9 --seeds 41,42,43
-  python run_accuracy_suite.py --suite batch2_robustness --gpus 0,1,2,3,4,5,6,7,8,9 --seeds 41,42,43
-  python run_accuracy_suite.py --suite batch3_mistral_core --gpus 0,1,2,3,4,5,6,7,8,9 --seeds 41,42,43
+Use scripts/reproduce_all.sh --dry-run for the journal selection. Other suites
+are retained for historical sweeps and do not define the reported comparison.
 """
 
 import argparse
-import fcntl
+import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -36,9 +32,21 @@ def build_jobs(suite: str, seeds: list, rounds: int):
             add(f"llama3b_capfl_true_s{s}", ["--method", "capfl", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "5.0e-5", "--alpha_f", "0.001"], target_suite="batch1_aligned")
             add(f"mistral7b_capfl_true_s{s}", ["--method", "capfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "1.0e-5", "--alpha_f", "0.003"], target_suite="batch1_aligned")
 
+    elif suite == "batch1_centralized":
+        # These epoch counts are independent of the federated --rounds setting.
+        for s in seeds:
+            add(f"llama3b_centralized_s{s}", [
+                "--method", "centralized", "--model", "llama3b", "--seed", str(s),
+                "--rounds", "3", "--lr", "5e-5", "--select_by", "val_loss", "--no_client_eval",
+            ], target_suite="batch1_aligned")
+        if 42 in seeds:
+            add("mistral7b_centralized_v2_s42", [
+                "--method", "centralized", "--model", "mistral7b", "--seed", "42",
+                "--rounds", "4", "--lr", "7.5e-6", "--select_by", "val_acc", "--no_client_eval",
+            ], target_suite="batch1_aligned")
+
     elif suite == "batch1_centralized_v2":
-        # Clean Centralized LoRA upper bound (4 epochs, --select_by val_acc, tuned LR)
-        # Prevents premature Epoch-1 val_loss selection so Centralized LoRA is strictly the true upper bound.
+        # Historical tuning sweep. The reported references use batch1_centralized.
         for s in seeds:
             add(f"llama3b_centralized_v2_s{s}", ["--method", "centralized", "--model", "llama3b", "--seed", str(s), "--rounds", "4", "--lr", "3.0e-5", "--select_by", "val_acc", "--no_client_eval"], target_suite="batch1_aligned")
             add(f"mistral7b_centralized_v2_s{s}", ["--method", "centralized", "--model", "mistral7b", "--seed", str(s), "--rounds", "4", "--lr", "7.5e-6", "--select_by", "val_acc", "--no_client_eval"], target_suite="batch1_aligned")
@@ -52,13 +60,14 @@ def build_jobs(suite: str, seeds: list, rounds: int):
             add(f"mistral7b_secpfl_v3_r44_lr7p5_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "7.5e-6", "--alpha_f", "0.005", "--select_by", "val_acc"], target_suite="batch1_aligned")
 
     elif suite == "batch1_mistral_fullrank_ms":
-        # Multi-seed (41, 43) completion for Mistral-7B full-rank Table C (exact s42 hyperparameters)
+        # The last seed used shorter patience for the six comparison methods.
         for s in seeds:
             add(f"mistral7b_secpfl_v3_r44_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "1.0e-5", "--alpha_f", "0.005", "--select_by", "val_acc"], target_suite="batch1_aligned")
-            add(f"mistral7b_capfl_true_s{s}", ["--method", "capfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "1.0e-5", "--alpha_f", "0.003"], target_suite="batch1_aligned")
-            add(f"mistral7b_flora_r32_s{s}", ["--method", "flora", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.0e-5"], target_suite="batch1_aligned")
+            patience = ["--patience", "4"] if s == 43 else []
+            add(f"mistral7b_capfl_true_s{s}", ["--method", "capfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "1.0e-5", "--alpha_f", "0.003"] + patience, target_suite="batch1_aligned")
+            add(f"mistral7b_flora_r32_s{s}", ["--method", "flora", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.0e-5"] + patience, target_suite="batch1_aligned")
             for m in ["fedex_lora", "fedit", "ffa_lora", "lora_fair"]:
-                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5"], target_suite="batch1_aligned")
+                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5"] + patience, target_suite="batch1_aligned")
 
     elif suite == "batch1_llama_secpfl_tau2":
         # Main Table Llama-3.2-3B SecPFL with tau=2 (pure semi-honest server t=0, d_max=0)
@@ -82,16 +91,13 @@ def build_jobs(suite: str, seeds: list, rounds: int):
                 add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5", "--patience", "4"], target_suite="batch1_aligned")
 
     elif suite == "batch1_multiseed_gap":
-        # Closes ALL remaining multi-seed (42,41,43) gaps for Table A (Llama-3B full-rank),
-        # heterogeneous budget table (C2.1/C2.2), and SecPFL-Budget_v2 on both backbones.
-        # Auto-skips any run whose results.json already exists.
+        # Table IV reuses ablation_base from batch2_ablation for Llama FedIT.
         for s in seeds:
-            # 1) Llama-3.2-3B full-rank v2 + Table-III lr=1.5e-5 baselines
             add(f"llama3b_secpfl_v2_s{s}", ["--method", "secpfl", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "5.0e-5", "--alpha_f", "0.001"], target_suite="batch1_aligned")
             add(f"llama3b_capfl_v2_s{s}", ["--method", "capfl", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "5.0e-5", "--alpha_f", "0.001"], target_suite="batch1_aligned")
-            for m in ["lora_fair", "fedex_lora", "fedit", "ffa_lora"]:
-                add(f"llama3b_{m}_lr1p5e5_s{s}", ["--method", m, "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.5e-5"], target_suite="batch1_aligned")
-            add(f"llama3b_flora_r32_lr1p5e5_s{s}", ["--method", "flora", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.5e-5"], target_suite="batch1_aligned")
+            for m in ["lora_fair", "fedex_lora", "ffa_lora"]:
+                add(f"llama3b_{m}_s{s}", ["--method", m, "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "5e-5"], target_suite="batch1_aligned")
+            add(f"llama3b_flora_r32_s{s}", ["--method", "flora", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "5e-5"], target_suite="batch1_aligned")
             # 2) Llama-3.2-3B heterogeneous low-rank table (C2.1/C2.2)
             add(f"llama3b_secpfl_budget_v2_s{s}", ["--method", "secpfl", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "4,8,16,32", "--base_ratio", "0.3125", "--lr", "5.0e-5", "--alpha_f", "0.001"], target_suite="batch1_aligned")
             for m in ["hetlora", "flexlora", "flora"]:
@@ -102,8 +108,7 @@ def build_jobs(suite: str, seeds: list, rounds: int):
                 add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "4,8,16,32"], target_suite="batch1_aligned")
 
     elif suite == "batch1_llama_table3lr":
-        # Re-run Llama-3.2-3B full-rank baselines at Paper Table III exact Local LR = 1.5e-5
-        # (eliminates the 3.3x lr=5e-5 overfitting artifact on dense baselines)
+        # Historical learning-rate sweep, excluded from the journal suites.
         for s in seeds:
             add(f"llama3b_lora_fair_lr1p5e5_s{s}", ["--method", "lora_fair", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.5e-5"], target_suite="batch1_aligned")
             add(f"llama3b_fedex_lora_lr1p5e5_s{s}", ["--method", "fedex_lora", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.5e-5"], target_suite="batch1_aligned")
@@ -235,9 +240,7 @@ def build_jobs(suite: str, seeds: list, rounds: int):
                     "--rounds", str(rounds), "--dirichlet_alpha", "0.5",
                     "--alpha_g", "0.01", "--beta_g", "100.0",
                 ]
-                if m == "ablation_base":
-                    # Align Base FedIT with Paper Table III Local LR = 1.5e-5 (consistent with Table A)
-                    ab_args += ["--lr", "1.5e-5"]
+                ab_args += ["--lr", "5e-5"]
                 add(f"{m}_s{s}", ab_args)
 
     elif suite == "batch2_ablation_tau2":
@@ -249,7 +252,7 @@ def build_jobs(suite: str, seeds: list, rounds: int):
                 [
                     "--method", "ablation_full", "--model", "llama3b", "--seed", str(s),
                     "--rounds", str(rounds), "--dirichlet_alpha", "0.5",
-                    "--alpha_g", "0.01", "--beta_g", "100.0", "--tau", "2",
+                    "--alpha_g", "0.01", "--beta_g", "100.0", "--lr", "5e-5", "--tau", "2",
                 ],
                 target_suite="batch2_ablation",
             )
@@ -275,13 +278,15 @@ def build_jobs(suite: str, seeds: list, rounds: int):
                         "--alpha_g", "0.01", "--beta_g", "100.0",
                     ],
                 )
-        # Dropout accuracy verification (C3.3 / C3.4)
+        # Dropout was measured once per rate, with seed 42.
+        if 42 not in seeds:
+            return jobs
         for dr in [0.1, 0.2, 0.3]:
             d_tag = int(round(dr * 100))
             add(
-                f"secpfl_drop{d_tag}_s{seeds[0]}",
+                f"secpfl_drop{d_tag}_s42",
                 [
-                    "--method", "secpfl", "--model", "llama3b", "--seed", str(seeds[0]),
+                    "--method", "secpfl", "--model", "llama3b", "--seed", "42",
                     "--rounds", str(rounds), "--dirichlet_alpha", "0.5",
                     "--num_clients", "10", "--fraction", "1.0",
                     "--tau", "5", "--k_deg", "6", "--t_rec", "3",
@@ -313,6 +318,20 @@ def build_jobs(suite: str, seeds: list, rounds: int):
     return jobs
 
 
+def completed_run(out_dir, extra):
+    result = out_dir / "results.json"
+    if not result.is_file():
+        return False
+    # Older ablation_base runs share the output name but used a different LR.
+    if "--lr" in extra:
+        requested = float(extra[extra.index("--lr") + 1])
+        stored = json.loads(result.read_text(encoding="utf-8")).get("args", {}).get("lr")
+        if stored is None or float(stored) != requested:
+            raise ValueError(f"{result} has lr={stored}, expected {requested}. "
+                             "Set SECPFL_EXP_ROOT to a new directory.")
+    return True
+
+
 def main():
     p = argparse.ArgumentParser(description="Multi-GPU Parallel Launcher for SecPFL")
     p.add_argument(
@@ -321,6 +340,7 @@ def main():
         required=True,
         choices=[
             "batch1_true_capfl",
+            "batch1_centralized",
             "batch1_centralized_v2",
             "batch1_mistral_secpfl_top1",
             "batch1_mistral_fullrank_ms",
@@ -347,29 +367,34 @@ def main():
     )
     p.add_argument("--gpus", type=str, default="0,1,2,3,4,5,6,7,8,9")
     p.add_argument("--seeds", type=str, default="41,42,43")
-    p.add_argument("--rounds", type=int, default=20)
+    p.add_argument("--rounds", type=int, default=15)
     p.add_argument("--stagger", type=float, default=15.0, help="Seconds between consecutive GPU starts")
-    p.add_argument("--dry_run", action="store_true", default=False)
+    p.add_argument("--dry_run", "--dry-run", action="store_true", default=False)
     args = p.parse_args()
 
     gpus = [g.strip() for g in args.gpus.split(",") if g.strip()]
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
+    if not gpus or not seeds or args.rounds < 1 or len(set(seeds)) != len(seeds):
+        p.error("provide GPUs, distinct seeds and a positive round count")
     jobs = build_jobs(args.suite, seeds, args.rounds)
+    if args.dry_run:
+        print(f"[Suite={args.suite}] Total={len(jobs)}")
+        for name, out_dir, extra in jobs:
+            cmd = [PYTHON_BIN, MAIN_PY, "--quiet", *extra, "--save_dir", str(out_dir)]
+            print(f"  DRY-RUN {name}: {shlex.join(cmd)}")
+        return
+
+    import fcntl  # Linux worker locks are unnecessary for a command preview.
 
     pending = []
     skipped = 0
     for name, out_dir, extra in jobs:
-        if (out_dir / "results.json").exists():
+        if completed_run(out_dir, extra):
             skipped += 1
         else:
             pending.append((name, out_dir, extra))
 
     print(f"[Suite={args.suite}] Total={len(jobs)} | Already Done={skipped} | Pending={len(pending)} | GPUs={gpus}")
-    if args.dry_run:
-        for name, out_dir, extra in pending:
-            print(f"  DRY-RUN {name}: python main.py {' '.join(extra)} --save_dir {out_dir}")
-        return
-
     running = {}  # gpu -> (name, proc, log_f, lock_f, t0)
     failed = []
     completed = []
@@ -399,7 +424,7 @@ def main():
         for g in gpus:
             while g not in running and pending:
                 name, out_dir, extra = pending.pop(0)
-                if (out_dir / "results.json").exists():
+                if completed_run(out_dir, extra):
                     print(f"[SKIP  GPU {g}] {name} already completed (results.json exists)", flush=True)
                     continue
                 out_dir.mkdir(parents=True, exist_ok=True)

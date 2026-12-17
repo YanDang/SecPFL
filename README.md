@@ -14,7 +14,7 @@ SecPFL lets each client choose low-rank updates under an upload budget. A suppor
 2. **Rank selection** combines the controller predictions with update magnitudes. A per-client cap limits the number of proposed ranks per layer.
 3. **Support-aware aggregation** masks eligible LoRA slices and controller updates. The strict protocol keeps unsupported values local and leaves support indices visible.
 
-The repository contains the **LLM training simulator**. It averages warm-up states and evolving prior statistics in process. The separate CPU reference implementation also protects those blocks and uses an independent channel for recovery shares. The [CPU results](results/README.md) cover that separate implementation.
+The [LLM training simulator](src/secagg_protocol.py) drives the training suites. It averages warm-up states and evolving prior statistics in process. The [CPU reference implementation](cpu_reference/README.md) also protects those blocks and uses an independent channel for recovery shares. The [CPU results](results/README.md) cover that separate implementation.
 
 ---
 
@@ -26,6 +26,7 @@ SecPFL/
 ├── LICENSE                                # MIT License
 ├── requirements.txt                       # Verified Python dependencies
 ├── results/                              # Reported metrics, per-seed records and data guide
+├── cpu_reference/                         # Full CPU protocol, recovery, digits and LLM checks
 ├── src/
 │   ├── main.py                            # Unified FL trainer, 6-benchmark & PFL evaluator
 │   ├── capfl_integrated_model.py          # LoRA (q_proj, v_proj) + RFF/MLP controller wrapper
@@ -45,6 +46,7 @@ SecPFL/
 ├── tests/
 │   └── verify_protocol.py                 # Unit tests for Theorem 1/2, Shamir recovery, budget cap, CrossErr
 └── scripts/
+    ├── run_p04_matched_lr.py              # Original eight-job completion queue
     └── reproduce_all.sh                   # Launcher for the bundled benchmark suites
 ```
 
@@ -91,9 +93,11 @@ python3 tests/verify_protocol.py
 
 The main federated experiments use five of ten clients per round, LoRA rank 32 on the query and value projections, AdamW, one local epoch and up to 15 rounds. Semantic partitions use a Dirichlet concentration of 0.5 by default. The training sets contain 9,741 CommonsenseQA and 4,957 OpenBookQA examples.
 
-The commands below launch individual studies. Some suites also generate historical configurations. Use [the per-seed data](results/seed_metrics.csv) to identify the comparisons in the paper. The CPU microbenchmark exercises the bundled simulator. Tables XI–XIII use the separate reference implementation.
+Launch the journal suites on Linux with `GPUS=0,1 bash scripts/reproduce_all.sh`. Set `SECPFL_EXP_ROOT` to a fresh directory if you have results from older sweeps. The optional FP32 LLM check is a separate command in the [CPU guide](cpu_reference/README.md).
 
-### 1. Pure-CPU Cryptographic Micro-Benchmarks (Topology vs. Sparsity Decoupling, $N \in \{10, 50, 100, 200\}$, Overlap Sweep, Dropout Recovery)
+### 1. CPU reference protocol and training simulator
+
+The [CPU guide](cpu_reference/README.md) links each driver to its archived records for Tables XI–XIII, the paired comparison and the two-round FP32 check. The following command runs the training simulator's topology, overlap and dropout microbenchmarks.
 
 ```bash
 python3 benchmarks/run_crypto_microbench.py
@@ -105,7 +109,7 @@ Outputs JSON and Markdown reports to `./experiments/crypto_microbench/`.
 ```bash
 python3 benchmarks/run_wallclock_profile.py --models llama3b,mistral7b --gpu 0
 ```
-Outputs breakdown reports to `./experiments/wallclock_profile/`.
+The server profile uses [round_audit.latency](cpu_reference/round_audit.py) to convert MiB to megabits with a factor of 8.388608. The reports under `./experiments/wallclock_profile/` show FedIT, full download (37.29 MiB for Llama and 54.54 MiB for Mistral) and a symmetric estimate at 10, 50 and 100 Mbps. [Table X(b)](results/client_latency.csv) uses the [archived local times](results/local_time.csv). Fresh profiling measures local work on the current machine.
 
 ### 3. Main training examples (allocated rank 32)
 
@@ -123,13 +127,32 @@ python3 src/main.py --method secpfl --model llama3b --gpu 0 --seed 42 \
 python3 src/main.py --method secpfl --model mistral7b --gpu 0 --seed 42 \
   --rounds 15 --dirichlet_alpha 0.5 --base_ratio 0.4375 --lr 1.0e-5 --alpha_f 0.005 --select_by val_acc --tau 3
 
-# Multi-seed suites (includes additional configurations)
+# Multi-seed suites for the main and budget comparisons
 python3 benchmarks/run_accuracy_suite.py --suite batch1_multiseed_gap --gpus 0,1 --seeds 42,41,43 --rounds 15
 python3 benchmarks/run_accuracy_suite.py --suite batch1_llama_secpfl_tau2 --gpus 0 --seeds 42,41,43 --rounds 15
 python3 benchmarks/run_accuracy_suite.py --suite batch1_mistral_fullrank_ms --gpus 0,1 --seeds 42,41,43 --rounds 15
 ```
 
-The main Llama baselines use the common initial step size of `5e-5`. Table IV uses the dense `ablation_base` runs from the ablation suite for Llama FedIT. Exclude the additional `lr1p5e5` sweep from this comparison.
+The Llama FLoRA (rank 32), FFA-LoRA, FedEx-LoRA and LoRA-FAIR runs use `5e-5`. For Table IV, Llama FedIT reuses `ablation_base` from `batch2_ablation` at the same rate. The historical `batch1_llama_table3lr` sweep is excluded. The [original completion queue](scripts/run_p04_matched_lr.py) contains only the eight jobs that were outstanding at that point. The suites above and below cover all selected seeds.
+
+#### Centralized LoRA
+
+```bash
+# Run all four centralized references
+python3 benchmarks/run_accuracy_suite.py --suite batch1_centralized --gpus 0,1 --seeds 41,42,43
+
+# Equivalent individual commands
+for seed in 41 42 43; do
+  python3 src/main.py --method centralized --model llama3b --gpu 0 --seed "$seed" \
+    --lr 5e-5 --rounds 3 --select_by val_loss --no_client_eval \
+    --save_dir "${SECPFL_EXP_ROOT:-./experiments}/batch1_aligned/llama3b_centralized_s$seed"
+done
+python3 src/main.py --method centralized --model mistral7b --gpu 0 --seed 42 \
+  --lr 7.5e-6 --rounds 4 --select_by val_acc --no_client_eval \
+  --save_dir "${SECPFL_EXP_ROOT:-./experiments}/batch1_aligned/mistral7b_centralized_v2_s42"
+```
+
+The Mistral reference is included when seed 42 is requested. Its four-epoch configuration corresponds to the selected 84.45% run. To explore a different learning rate, change `--lr` and use another `--save_dir`.
 
 ### 4. Tiered upload budgets ($r_{\max}^{(k)} \in \{4, 8, 16, 32\}$)
 
@@ -153,7 +176,7 @@ python3 benchmarks/run_accuracy_suite.py --suite batch2_ablation_tau2 --gpus 0 -
 python3 benchmarks/run_accuracy_suite.py --suite batch2_robustness --gpus 0,1 --seeds 42,41,43 --rounds 15
 ```
 
-The semantic partition study uses three seeds. The dropout stress test uses the first seed in the list (42) with all ten clients selected before exclusions.
+The semantic partition study uses three seeds. The dropout stress test uses seed 42 when requested, regardless of list order with all ten clients selected before exclusions.
 
 ### 7. Summarize local runs
 
@@ -231,4 +254,4 @@ Each entry is the per-client speedup relative to FedIT. Values above 1 indicate 
 
 The [model-sized simulation](results/cpu_aggregation.csv) uses synthetic adapter-shaped inputs for five clients. At zero dropouts, sparse aggregation takes 2.722 ± 0.073 s for Llama and 5.042 ± 0.073 s for Mistral. The times cover all clients, the relay and the integer check on one CPU thread. They exclude network transfer and model training.
 
-All [40 recovery trials](results/cpu_recovery.csv) recovered the integer sums exactly. The [digits training controls](results/cpu_training.csv) include seed-level counts for 360 held-out examples. Separate short tests with real Llama and Mistral checkpoints verified the warm-up and two rounds per model, with all six protected sums matching direct integer addition.
+All [40 recovery trials](results/cpu_recovery.csv) recovered the integer sums exactly. The [digits training controls](results/cpu_training.csv) include seed-level counts for 360 held-out examples. Separate short tests with real Llama and Mistral checkpoints verified the warm-up and two rounds per model, with integer checks enabled. The [archived log](results/cpu_reference/llm_smoke.jsonl) records the four training rounds. See the [CPU guide](cpu_reference/README.md) for warm-up logging and source details.
