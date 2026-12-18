@@ -45,6 +45,7 @@ from baselines import (
     apply_residual_correction_to_state,
     compute_cross_term_discrepancy,
 )
+from checkpoint_selection import MinimumLoss, read_saved_run
 from capfl_client_training import CAFLClient
 from capfl_dynamic_sparsification import partition_shared_and_local_updates
 from capfl_final_test import run_evaluation
@@ -122,64 +123,6 @@ def extract_adapter_state_dict(model, include_base_lora_layers: bool = False):
         ):
             keep[k] = v.detach().cpu().clone()
     return keep
-
-
-class EarlyStopping:
-    def __init__(
-        self,
-        patience=10,
-        verbose=True,
-        delta=0.0,
-        path="best_model.pt",
-        save_base_layers=False,
-        select_by="val_loss",
-    ):
-        self.patience = patience
-        self.verbose = verbose
-        self.counter = 0
-        self.best_score = None
-        self.best_round = 0
-        self.early_stop = False
-        self.val_loss_min = float("inf")
-        self.val_acc_max = -float("inf")
-        self.delta = delta
-        self.path = path
-        self.save_base_layers = save_base_layers
-        self.select_by = select_by
-
-    def __call__(self, val_loss, model, round_idx=0, val_acc=None):
-        if self.select_by == "val_acc" and val_acc is not None:
-            score = float(val_acc) - 1e-4 * float(val_loss)
-        else:
-            score = -float(val_loss)
-        if self.best_score is None or score >= self.best_score + self.delta:
-            if self.verbose:
-                if self.select_by == "val_acc" and val_acc is not None:
-                    print(
-                        f"  [Checkpoint] val_acc improved ({self.val_acc_max:.2f}% -> {val_acc:.2f}%, val_loss={val_loss:.4f}), "
-                        f"saving {self.path}"
-                    )
-                else:
-                    print(
-                        f"  [Checkpoint] val_loss improved ({self.val_loss_min:.6f} -> {val_loss:.6f}), "
-                        f"saving {self.path}"
-                    )
-            self.best_score = score
-            self.best_round = round_idx + 1
-            self.val_loss_min = min(self.val_loss_min, float(val_loss))
-            if val_acc is not None:
-                self.val_acc_max = max(self.val_acc_max, float(val_acc))
-            self.counter = 0
-            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
-            torch.save(extract_adapter_state_dict(model, include_base_lora_layers=self.save_base_layers), self.path)
-            return True
-        else:
-            self.counter += 1
-            if self.verbose:
-                print(f"  [EarlyStopping] counter {self.counter}/{self.patience}")
-            if self.counter >= self.patience:
-                self.early_stop = True
-            return False
 
 
 class DatasetTemplate:
@@ -405,8 +348,8 @@ def partition_data_train_test(
 
 def evaluate_validation_loss(model, val_loader, device, max_val_batches=None, eos_token_id=None):
     """
-    Fixed token-weighted validation loss (removed double-counting bug) AND
-    true answer-token accuracy (excludes trivial <eos> tokens from accuracy numerator/denominator).
+    Select checkpoints by mean cross-entropy over supervised tokens.
+    Report answer-token accuracy separately, excluding end-of-sequence tokens.
     """
     model.eval()
     total_weighted_loss = 0.0
@@ -442,7 +385,9 @@ def evaluate_validation_loss(model, val_loader, device, max_val_batches=None, eo
                 correct_ans += int((shift_preds[ans_mask] == shift_labels[ans_mask]).sum().item())
                 total_ans += batch_ans
 
-    avg_val_loss = total_weighted_loss / max(total_loss_tokens, 1)
+    if total_loss_tokens == 0:
+        raise ValueError("Validation has no supervised tokens")
+    avg_val_loss = total_weighted_loss / total_loss_tokens
     accuracy = 100.0 * correct_ans / max(total_ans, 1)
     return avg_val_loss, accuracy
 
@@ -566,7 +511,8 @@ def build_arg_parser():
     p.add_argument("--residual_correction", action="store_true", default=False,
                    help="Fold exact LoRA cross-term residual into base weights (C2.3 ablation)")
     p.add_argument("--patience", type=int, default=10)
-    p.add_argument("--select_by", type=str, default="val_loss", choices=["val_loss", "val_acc"])
+    p.add_argument("--select_by", default="val_loss", choices=["val_loss"],
+                   help="Use minimum validation loss for all methods. Accuracy is logged separately.")
     p.add_argument("--client_eval", action="store_true", default=True)
     p.add_argument("--no_client_eval", dest="client_eval", action="store_false")
     p.add_argument("--client_eval_epochs", type=int, default=2)
@@ -608,6 +554,17 @@ def main():
     os.makedirs(args.save_dir, exist_ok=True)
     ckpt_path = os.path.join(args.save_dir, "best_model.pt")
     results_path = os.path.join(args.save_dir, "results.json")
+    prior_path = os.path.join(args.save_dir, "best_prior.pt")
+    if args.eval_only:
+        round_logs, early_stopping = read_saved_run(args.save_dir)
+    else:
+        if args.rounds < 1:
+            raise ValueError("Training requires at least one round")
+        if any((Path(args.save_dir) / f).exists() for f in
+               ("results.json", "best_model.pt", "best_prior.pt", "round_metrics.jsonl", "config.json")):
+            raise FileExistsError("Use a fresh --save_dir to keep existing checkpoints and results intact")
+        round_logs = []
+        early_stopping = MinimumLoss(args.patience)
 
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
@@ -617,6 +574,7 @@ def main():
     print(f"  device={device} (CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES')}) | seed={args.seed}")
     print(f"  r={args.lora_rank}, alpha={args.lora_alpha}, bs={args.batch_size}, lr={args.lr}, rounds={args.rounds}")
     print(f"  iid={args.iid}, dirichlet_alpha={args.dirichlet_alpha}, partition={args.partition_mode}")
+    print(f"  select_by={args.select_by}, patience={args.patience}")
     print(f"  encrypt={cfg['encrypt']}, warm=({cfg['mlp_warm']},{cfg['gamma_warm']}), tiers='{args.r_max_tiers}'")
     print("=" * 80)
 
@@ -698,35 +656,24 @@ def main():
     eval_trace_path = os.path.join(args.save_dir, "eval_trace.json")
     config_path = os.path.join(args.save_dir, "config.json")
 
-    round_logs = []
     modifies_base_weights = cfg["method"] in ("flora", "fedex_lora") or args.residual_correction
-    early_stopping = EarlyStopping(
-        patience=args.patience,
-        verbose=True,
-        path=ckpt_path,
-        save_base_layers=modifies_base_weights,
-        select_by=args.select_by,
-    )
 
-    if args.eval_only:
-        assert os.path.exists(ckpt_path), f"--eval_only requires existing checkpoint at {ckpt_path}"
-        if os.path.exists(round_jsonl_path):
-            with open(round_jsonl_path, "r", encoding="utf-8", errors="ignore") as jf:
-                for line in jf:
-                    line = line.replace("\x00", "").strip()
-                    if not line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                        round_logs.append(rec)
-                    except json.JSONDecodeError:
-                        continue
-        for rec in round_logs:
-            if rec.get("is_best"):
-                early_stopping.best_round = int(rec["round"])
-                early_stopping.val_loss_min = float(rec["val_loss"])
-        print(f"[EVAL_ONLY] Loaded {len(round_logs)} rounds (best_round={early_stopping.best_round}, best_val_loss={early_stopping.val_loss_min:.6f}) -> evaluating {ckpt_path}")
-    else:
+    def save_if_improved(round_idx, loss):
+        if not early_stopping.update(round_idx + 1, loss):
+            return False
+        state = extract_adapter_state_dict(server.global_model, include_base_lora_layers=modifies_base_weights)
+        torch.save(state, ckpt_path)
+        if cfg["use_variational"]:
+            # Local adaptation needs the same round's prior as the selected weights.
+            torch.save({
+                "round": round_idx + 1,
+                "alpha": server.global_alpha.detach().cpu(),
+                "beta": server.global_beta.detach().cpu(),
+            }, prior_path)
+        print(f"  [Checkpoint] round={round_idx + 1}, val_loss={loss:.6f}, saved {ckpt_path}")
+        return True
+
+    if not args.eval_only:
         with open(config_path, "w", encoding="utf-8") as f:
             json.dump(
                 {
@@ -747,19 +694,19 @@ def main():
         with open(round_csv_path, "w", encoding="utf-8") as f:
             f.write("round,val_loss,val_acc,comm_mb,downlink_mb,cross_term_err,round_time_sec,is_best\n")
 
-    def _record_round_trace(entry: dict, is_best: bool):
+    def _record_round_trace(entry: dict):
         with open(round_jsonl_path, "a", encoding="utf-8") as jf:
             jf.write(json.dumps(entry, ensure_ascii=False) + "\n")
             jf.flush()
         with open(round_csv_path, "a", encoding="utf-8") as cf:
             cf.write(
-                f"{entry['round']},{entry['val_loss']:.6f},{entry['val_acc']:.4f},"
+                f"{entry['round']},{entry['val_loss']:.17g},{entry['val_acc']:.4f},"
                 f"{entry.get('comm_mb', 0.0):.4f},{entry.get('downlink_mb', 0.0):.4f},"
-                f"{entry.get('cross_term_err', 0.0):.6f},{entry.get('time_sec', 0.0):.2f},{int(is_best)}\n"
+                f"{entry.get('cross_term_err', 0.0):.6f},{entry.get('time_sec', 0.0):.2f},{int(entry['is_best'])}\n"
             )
             cf.flush()
 
-    # ---- Special Mode: Centralized LoRA Upper Bound ----
+    # ---- Centralized LoRA reference ----
     if args.eval_only:
         pass
     elif cfg["method"] == "centralized":
@@ -795,12 +742,13 @@ def main():
             )
             dt = time.time() - t0
             print(f"[Centralized R{round_idx+1}/{args.rounds}] val_loss={val_loss:.4f}, val_acc={val_acc:.2f}%, time={dt:.1f}s")
-            is_best = early_stopping(val_loss, server.global_model, round_idx, val_acc=val_acc)
+            is_best = save_if_improved(round_idx, val_loss)
             entry = {
                 "round": round_idx + 1,
                 "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "lr": cur_lr,
                 "val_loss": val_loss,
+                "is_best": is_best,
                 "val_acc": val_acc,
                 "comm_mb": 0.0,
                 "downlink_mb": 0.0,
@@ -809,7 +757,7 @@ def main():
                 "client_train_losses": {"0": getattr(central_client, "last_train_trace", {})},
             }
             round_logs.append(entry)
-            _record_round_trace(entry, is_best=is_best)
+            _record_round_trace(entry)
             if early_stopping.early_stop:
                 break
     else:
@@ -1090,7 +1038,7 @@ def main():
                 str(cid): getattr(clients[cid], "last_train_trace", {}) for cid in selected
             }
 
-            is_best = early_stopping(val_loss, server.global_model, round_idx, val_acc=val_acc)
+            is_best = save_if_improved(round_idx, val_loss)
 
             # Preserve intermediate lightweight adapter snapshots every 5 rounds & final round
             # (skip base_layer copies for FLoRA/FedEx/Res to keep disk footprint compact; best_model.pt is always saved)
@@ -1107,7 +1055,7 @@ def main():
                 "lr": cur_lr,
                 "selected_clients": selected,
                 "surviving_clients": surviving,
-                "val_loss": round(float(val_loss), 6),
+                "val_loss": float(val_loss),
                 "val_acc": round(float(val_acc), 4),
                 "comm_mb": round(float(comm_mb), 4),
                 "downlink_mb": round(float(downlink_mb), 4),
@@ -1121,20 +1069,19 @@ def main():
                 "secagg": secagg_stats,
             }
             round_logs.append(entry)
-            _record_round_trace(entry, is_best=is_best)
+            _record_round_trace(entry)
 
             if early_stopping.early_stop:
                 print("  Early stopping triggered.")
                 break
 
-    # ---- Load Best Checkpoint ----
-    if os.path.exists(ckpt_path):
-        torch.cuda.empty_cache()
-        gc.collect()
-        best_state = torch.load(ckpt_path, map_location="cpu")
-        server.global_model.load_state_dict(best_state, strict=False)
-    else:
-        best_state = extract_adapter_state_dict(server.global_model, include_base_lora_layers=modifies_base_weights)
+    # Evaluate the minimum-loss checkpoint for both global and local metrics.
+    if not early_stopping.best_round:
+        raise RuntimeError("No minimum-loss checkpoint was saved")
+    torch.cuda.empty_cache()
+    gc.collect()
+    best_state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    server.global_model.load_state_dict(best_state, strict=False)
 
     # ---- Global 6-Benchmark Evaluation (Table IV) ----
     bench_accs = {}
@@ -1164,7 +1111,13 @@ def main():
         print("\n" + "=" * 80)
         print("Personalized Client Evaluation (PFL Mean Acc & Client Variance sigma^2):")
         print("=" * 80)
-        ga, gb = server.get_global_prior()
+        if cfg["use_variational"]:
+            prior = torch.load(prior_path, map_location="cpu", weights_only=True)
+            if prior["round"] != early_stopping.best_round:
+                raise ValueError("Prior and checkpoint rounds differ")
+            ga, gb = prior["alpha"], prior["beta"]
+        else:
+            ga, gb = server.get_global_prior()
         client_accs = []
         for idx in range(args.num_clients):
             if len(client_test_datasets[idx]) == 0:
@@ -1210,11 +1163,16 @@ def main():
             print(f"  ==> PFL Mean Acc: {pfl_mean:.2f}% | Client Variance sigma^2: {pfl_var:.4f}")
 
     # ---- Save Structured Eval Trace & Complete Results JSON ----
+    if args.eval_only:
+        # Re-evaluation must not replace the original training configuration or scores.
+        eval_trace_path = os.path.join(args.save_dir, "reeval_trace.json")
+        results_path = os.path.join(args.save_dir, "reeval_results.json")
     with open(eval_trace_path, "w", encoding="utf-8") as ef:
         json.dump(
             {
+                "select_by": args.select_by,
                 "best_round": early_stopping.best_round,
-                "best_val_loss": round(early_stopping.val_loss_min, 6),
+                "best_val_loss": early_stopping.val_loss_min,
                 "benchmarks": bench_accs,
                 "pfl": pfl_results,
             },
@@ -1233,7 +1191,7 @@ def main():
         "client_r_max": client_r_max,
         "partition": partition_meta,
         "best_round": early_stopping.best_round,
-        "best_val_loss": round(early_stopping.val_loss_min, 6),
+        "best_val_loss": early_stopping.val_loss_min,
         "avg_comm_mb_per_client": round(float(np.mean(comm_vals)), 3) if comm_vals else 0.0,
         "avg_downlink_mb_per_client": round(float(np.mean(down_vals)), 3) if down_vals else 0.0,
         "avg_cross_term_err": round(float(np.mean(cross_vals)), 5) if cross_vals else 0.0,

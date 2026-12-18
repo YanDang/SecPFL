@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduce all SecPFL paper experiments (Tables, Ablations, Robustness, Wall-Clock, Crypto Micro-Benchmarks).
+# Run the benchmark suites. All current training jobs select the minimum validation loss.
 # Usage:
 #   GPUS="0,1" bash scripts/reproduce_all.sh
 # Optional offline mirror overrides:
@@ -17,6 +17,7 @@ ROUNDS="${ROUNDS:-15}"
 PYTHON="${PYTHON:-python3}"
 
 echo "=== [Step 0] Running Protocol & Invariant Unit Tests ==="
+"$PYTHON" tests/test_checkpoint_selection.py
 "$PYTHON" tests/verify_protocol.py
 
 echo "=== [Step 1] Pure-CPU Cryptographic Micro-Benchmarks (N=10, 50, 100, 200) ==="

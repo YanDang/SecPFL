@@ -8,9 +8,14 @@ import argparse
 import csv
 import json
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
+
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from checkpoint_selection import check_selection
 
 
 def fmt_ms(vals):
@@ -37,10 +42,14 @@ def main():
         if rfile.exists():
             with open(rfile, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            check_selection(data.get("args", {}), data.get("rounds"), data.get("best_round"), rfile)
             afile = run_dir / "eval_aligned.json"
             if args.use_aligned and afile.exists():
                 with open(afile, "r", encoding="utf-8") as af:
                     adata = json.load(af)
+                if (adata.get("select_by") != "val_loss" or adata.get("best_round") != data["best_round"]
+                        or adata.get("benchmarks_orig") != data.get("benchmarks")):
+                    raise ValueError(f"{afile} does not match the selected checkpoint and scores")
                 data["benchmarks"] = adata["benchmarks_aligned"]
             group_key = re.sub(r"_s\d+$", "", run_dir.name)
             groups[group_key].append(data)

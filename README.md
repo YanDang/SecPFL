@@ -29,6 +29,7 @@ SecPFL/
 ├── cpu_reference/                         # Full CPU protocol, recovery, digits and LLM checks
 ├── src/
 │   ├── main.py                            # Unified FL trainer, 6-benchmark & PFL evaluator
+│   ├── checkpoint_selection.py           # Minimum validation loss and run consistency checks
 │   ├── capfl_integrated_model.py          # LoRA (q_proj, v_proj) + RFF/MLP controller wrapper
 │   ├── capfl_variational.py               # Variational Bayesian LoRA + Smooth-L1 + Gamma KL
 │   ├── capfl_rff_personalization.py       # RFF projection & layer-wise hidden-state extractor
@@ -44,9 +45,10 @@ SecPFL/
 │   ├── run_wallclock_profile.py           # CUDA-synchronized per-round wall-clock breakdown
 │   └── summarize_results.py               # Multi-seed Mean +/- Std table aggregator
 ├── tests/
+│   ├── test_checkpoint_selection.py       # Selection, stopping, saved-run and launcher tests
 │   └── verify_protocol.py                 # Unit tests for Theorem 1/2, Shamir recovery, budget cap, CrossErr
 └── scripts/
-    ├── run_p04_matched_lr.py              # Original eight-job completion queue
+    ├── run_p04_matched_lr.py              # Eight-job completion queue
     └── reproduce_all.sh                   # Launcher for the bundled benchmark suites
 ```
 
@@ -84,6 +86,7 @@ export SECPFL_EXP_ROOT=./experiments              # output directory
 Run the built-in unit test suite to verify Smooth-$L_1$ $C^1$ continuity, Gamma KL prior preservation, RFF $\sqrt{2/D}$ scaling, budget-aware rank capping, exact $\mathbb{Z}_{2^{32}}$ mask cancellation (0% / 20% / 30% dropout with Shamir recovery), zero-plaintext local rank retention, and baseline aggregation invariants:
 
 ```bash
+python3 tests/test_checkpoint_selection.py
 python3 tests/verify_protocol.py
 ```
 
@@ -92,6 +95,12 @@ python3 tests/verify_protocol.py
 ## Running the benchmark suites
 
 The main federated experiments use five of ten clients per round, LoRA rank 32 on the query and value projections, AdamW, one local epoch and up to 15 rounds. Semantic partitions use a Dirichlet concentration of 0.5 by default. The training sets contain 9,741 CommonsenseQA and 4,957 OpenBookQA examples.
+
+### Checkpoint selection
+
+For every new centralized and federated run, the trainer saves the first checkpoint attaining the lowest validation loss. It computes the mean cross-entropy over supervised tokens in the joint CSQA and OBQA validation set. Answer-token accuracy is logged separately. The launchers use a common patience of 10 rounds for every method and seed. A run can end sooner if it reaches its configured round limit.
+
+Use a fresh output directory for new runs. The launcher checks the recorded selection rule and best round before reusing results. To re-evaluate a saved run, pass its training arguments and save directory with `--eval_only`. The evaluator checks the round history and reads the matching prior for personalized variational models. It writes `reeval_trace.json` and `reeval_results.json` alongside the original results.
 
 Launch the journal suites on Linux with `GPUS=0,1 bash scripts/reproduce_all.sh`. Set `SECPFL_EXP_ROOT` to a fresh directory if you have results from older sweeps. The optional FP32 LLM check is a separate command in the [CPU guide](cpu_reference/README.md).
 
@@ -125,7 +134,7 @@ python3 src/main.py --method secpfl --model llama3b --gpu 0 --seed 42 \
 
 # Mistral-7B SecPFL (tau=3)
 python3 src/main.py --method secpfl --model mistral7b --gpu 0 --seed 42 \
-  --rounds 15 --dirichlet_alpha 0.5 --base_ratio 0.4375 --lr 1.0e-5 --alpha_f 0.005 --select_by val_acc --tau 3
+  --rounds 15 --dirichlet_alpha 0.5 --base_ratio 0.4375 --lr 1.0e-5 --alpha_f 0.005 --select_by val_loss --tau 3
 
 # Multi-seed suites for the main and budget comparisons
 python3 benchmarks/run_accuracy_suite.py --suite batch1_multiseed_gap --gpus 0,1 --seeds 42,41,43 --rounds 15
@@ -133,7 +142,7 @@ python3 benchmarks/run_accuracy_suite.py --suite batch1_llama_secpfl_tau2 --gpus
 python3 benchmarks/run_accuracy_suite.py --suite batch1_mistral_fullrank_ms --gpus 0,1 --seeds 42,41,43 --rounds 15
 ```
 
-The Llama FLoRA (rank 32), FFA-LoRA, FedEx-LoRA and LoRA-FAIR runs use `5e-5`. For Table IV, Llama FedIT reuses `ablation_base` from `batch2_ablation` at the same rate. The historical `batch1_llama_table3lr` sweep is excluded. The [original completion queue](scripts/run_p04_matched_lr.py) contains only the eight jobs that were outstanding at that point. The suites above and below cover all selected seeds.
+The Llama FLoRA (rank 32), FFA-LoRA, FedEx-LoRA and LoRA-FAIR runs use `5e-5`. For Table IV, Llama FedIT reuses `ablation_base` from `batch2_ablation` at the same rate. The historical `batch1_llama_table3lr` sweep is excluded. The [completion queue](scripts/run_p04_matched_lr.py) contains only the eight jobs that were outstanding at that point. The suites above and below cover all selected seeds.
 
 #### Centralized LoRA
 
@@ -148,11 +157,11 @@ for seed in 41 42 43; do
     --save_dir "${SECPFL_EXP_ROOT:-./experiments}/batch1_aligned/llama3b_centralized_s$seed"
 done
 python3 src/main.py --method centralized --model mistral7b --gpu 0 --seed 42 \
-  --lr 7.5e-6 --rounds 4 --select_by val_acc --no_client_eval \
+  --lr 7.5e-6 --rounds 4 --select_by val_loss --no_client_eval \
   --save_dir "${SECPFL_EXP_ROOT:-./experiments}/batch1_aligned/mistral7b_centralized_v2_s42"
 ```
 
-The Mistral reference is included when seed 42 is requested. Its four-epoch configuration corresponds to the selected 84.45% run. To explore a different learning rate, change `--lr` and use another `--save_dir`.
+The Mistral reference is included when seed 42 is requested. The centralized run uses four epochs and the same checkpoint rule as the federated runs. To explore a different learning rate, change `--lr` and use another `--save_dir`.
 
 ### 4. Tiered upload budgets ($r_{\max}^{(k)} \in \{4, 8, 16, 32\}$)
 
@@ -188,9 +197,9 @@ python3 benchmarks/summarize_results.py --root ./experiments/batch2_robustness
 
 ---
 
-## Experimental results
+## Archived experimental results
 
-The [data directory](results/README.md) covers Tables IV–XIII. The training values below are means for seeds 41, 42 and 43. The ± term is the sample standard deviation. Centralized Mistral is a single reference run with seed 42. Client scores measure answer-token accuracy after adaptation. All methods share the CSQA validation questions for selection and reporting.
+The [data directory](results/README.md) covers Tables IV–XIII. These tables predate the common loss-selection rule. For the original training commands, see commit `aecd749`. The [per-seed records](results/seed_metrics.csv) retain their original checkpoint fields and scores. The training values below are means for seeds 41, 42 and 43. The ± term is the sample standard deviation. Centralized Mistral is a single reference run with seed 42. Client scores measure answer-token accuracy after adaptation. All methods share the CSQA validation questions for selection and reporting.
 
 ### Main comparisons (Tables IV and V)
 
@@ -214,7 +223,7 @@ The [data directory](results/README.md) covers Tables IV–XIII. The training va
 | Mistral-7B | CA-PFL | 17.66 | 17.66 | 83.81 ± 0.65 | 85.95 | 79.87 |
 | Mistral-7B | SecPFL (τ = 3) | 17.86 | 17.86 | 84.36 ± 0.28 | 86.53 | 81.10 |
 
-At τ = 3, SecPFL reduces modeled upload relative to FedIT by **77.2% on Llama** and **65.7% on Mistral**. The six-task means change by −0.68 and +0.82 percentage points, respectively. Main Mistral SecPFL and centralized Mistral use validation answer-token accuracy for checkpoint selection. Other main selections coincide with minimum validation loss.
+At τ = 3, SecPFL reduces modeled upload relative to FedIT by **77.2% on Llama** and **65.7% on Mistral**. The six-task means change by −0.68 and +0.82 percentage points, respectively. The archived Mistral comparison used different selection criteria. Its accuracy difference cannot be attributed to the method alone.
 
 Up and down are modeled MiB per selected client. The training simulator assumes symmetric traffic for CA-PFL and SecPFL. The latency study below gives the cost of downloading the full state. See [per-task scores and client statistics](results/performance.csv) and [factor aggregation discrepancies](results/factor_error.csv).
 

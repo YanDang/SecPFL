@@ -1,11 +1,10 @@
 """Launch a training suite on Linux or preview its commands on any platform.
 
-Use scripts/reproduce_all.sh --dry-run for the journal selection. Other suites
-are retained for historical sweeps and do not define the reported comparison.
+Use --dry-run here to preview a suite. All jobs select by validation loss.
+The suites in scripts/reproduce_all.sh cover the journal comparisons.
 """
 
 import argparse
-import json
 import os
 import shlex
 import subprocess
@@ -15,6 +14,9 @@ from pathlib import Path
 
 PYTHON_BIN = sys.executable
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "src"))
+from checkpoint_selection import completed_run
+
 MAIN_PY = str(REPO_ROOT / "src" / "main.py")
 EXP_ROOT = Path(os.environ.get("SECPFL_EXP_ROOT", str(REPO_ROOT / "experiments")))
 
@@ -24,7 +26,8 @@ def build_jobs(suite: str, seeds: list, rounds: int):
 
     def add(name, extra_args, target_suite=None):
         out_dir = EXP_ROOT / (target_suite or suite) / name
-        jobs.append((name, out_dir, extra_args))
+        # Apply the same checkpoint metric and stopping patience across models and seeds.
+        jobs.append((name, out_dir, extra_args + ["--select_by", "val_loss", "--patience", "10"]))
 
     if suite == "batch1_true_capfl":
         # True ACM WWW 2026 CA-PFL (mlp_warm=False, gamma_warm=False, encrypt=False)
@@ -37,58 +40,54 @@ def build_jobs(suite: str, seeds: list, rounds: int):
         for s in seeds:
             add(f"llama3b_centralized_s{s}", [
                 "--method", "centralized", "--model", "llama3b", "--seed", str(s),
-                "--rounds", "3", "--lr", "5e-5", "--select_by", "val_loss", "--no_client_eval",
+                "--rounds", "3", "--lr", "5e-5", "--no_client_eval",
             ], target_suite="batch1_aligned")
         if 42 in seeds:
             add("mistral7b_centralized_v2_s42", [
                 "--method", "centralized", "--model", "mistral7b", "--seed", "42",
-                "--rounds", "4", "--lr", "7.5e-6", "--select_by", "val_acc", "--no_client_eval",
+                "--rounds", "4", "--lr", "7.5e-6", "--no_client_eval",
             ], target_suite="batch1_aligned")
 
     elif suite == "batch1_centralized_v2":
         # Historical tuning sweep. The reported references use batch1_centralized.
         for s in seeds:
-            add(f"llama3b_centralized_v2_s{s}", ["--method", "centralized", "--model", "llama3b", "--seed", str(s), "--rounds", "4", "--lr", "3.0e-5", "--select_by", "val_acc", "--no_client_eval"], target_suite="batch1_aligned")
-            add(f"mistral7b_centralized_v2_s{s}", ["--method", "centralized", "--model", "mistral7b", "--seed", str(s), "--rounds", "4", "--lr", "7.5e-6", "--select_by", "val_acc", "--no_client_eval"], target_suite="batch1_aligned")
+            add(f"llama3b_centralized_v2_s{s}", ["--method", "centralized", "--model", "llama3b", "--seed", str(s), "--rounds", "4", "--lr", "3.0e-5", "--no_client_eval"], target_suite="batch1_aligned")
+            add(f"mistral7b_centralized_v2_s{s}", ["--method", "centralized", "--model", "mistral7b", "--seed", str(s), "--rounds", "4", "--lr", "7.5e-6", "--no_client_eval"], target_suite="batch1_aligned")
 
-    elif suite == "batch1_mistral_secpfl_top1":
-        # Push Mistral-7B SecPFL to #1 (above CA-PFL_v2 84.12%):
-        # 1) base_ratio=0.4375 (14/32 local -> ~16-18 MB shared consensus ranks after tau=3, matching CA-PFL_v2 17.39 MB while -67% vs 52 MB)
-        # 2) --select_by val_acc (eliminates premature R3 val_loss early-stop on 7B MCQ validation)
+    elif suite == "batch1_mistral_secpfl_lr":
+        # Compare two learning rates with 14 proposed components per layer.
         for s in seeds:
-            add(f"mistral7b_secpfl_v3_r44_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "1.0e-5", "--alpha_f", "0.005", "--select_by", "val_acc"], target_suite="batch1_aligned")
-            add(f"mistral7b_secpfl_v3_r44_lr7p5_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "7.5e-6", "--alpha_f", "0.005", "--select_by", "val_acc"], target_suite="batch1_aligned")
+            add(f"mistral7b_secpfl_v3_r44_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "1.0e-5", "--alpha_f", "0.005"], target_suite="batch1_aligned")
+            add(f"mistral7b_secpfl_v3_r44_lr7p5_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "7.5e-6", "--alpha_f", "0.005"], target_suite="batch1_aligned")
 
     elif suite == "batch1_mistral_fullrank_ms":
-        # The last seed used shorter patience for the six comparison methods.
+        # Mistral full-rank comparison with shared checkpoint selection and stopping rules.
         for s in seeds:
-            add(f"mistral7b_secpfl_v3_r44_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "1.0e-5", "--alpha_f", "0.005", "--select_by", "val_acc"], target_suite="batch1_aligned")
-            patience = ["--patience", "4"] if s == 43 else []
-            add(f"mistral7b_capfl_true_s{s}", ["--method", "capfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "1.0e-5", "--alpha_f", "0.003"] + patience, target_suite="batch1_aligned")
-            add(f"mistral7b_flora_r32_s{s}", ["--method", "flora", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.0e-5"] + patience, target_suite="batch1_aligned")
+            add(f"mistral7b_secpfl_v3_r44_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "1.0e-5", "--alpha_f", "0.005"], target_suite="batch1_aligned")
+            add(f"mistral7b_capfl_true_s{s}", ["--method", "capfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "1.0e-5", "--alpha_f", "0.003"], target_suite="batch1_aligned")
+            add(f"mistral7b_flora_r32_s{s}", ["--method", "flora", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.0e-5"], target_suite="batch1_aligned")
             for m in ["fedex_lora", "fedit", "ffa_lora", "lora_fair"]:
-                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5"] + patience, target_suite="batch1_aligned")
+                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5"], target_suite="batch1_aligned")
 
     elif suite == "batch1_llama_secpfl_tau2":
-        # Main Table Llama-3.2-3B SecPFL with tau=2 (pure semi-honest server t=0, d_max=0)
-        # Identical to llama3b_secpfl_v2_s{s} except --tau 2 (eliminates tau=3 consensus cutoff gap vs CA-PFL)
+        # Llama-3.2-3B with a two-client support threshold.
         for s in seeds:
             add(f"llama3b_secpfl_v2_tau2_s{s}", ["--method", "secpfl", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "5.0e-5", "--alpha_f", "0.001", "--tau", "2"], target_suite="batch1_aligned")
 
     elif suite == "batch1_mistral_tail_A":
-        # Balanced 2-GPU Mistral-7B s43 tail (GPU 0): SecPFL keeps full patience=10; baselines/capfl use lossless patience=4
+        # First group of Mistral runs for two-worker scheduling.
         for s in seeds:
-            add(f"mistral7b_secpfl_v3_r44_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "1.0e-5", "--alpha_f", "0.005", "--select_by", "val_acc"], target_suite="batch1_aligned")
-            add(f"mistral7b_capfl_true_s{s}", ["--method", "capfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "1.0e-5", "--alpha_f", "0.003", "--patience", "4"], target_suite="batch1_aligned")
-            add(f"mistral7b_flora_r32_s{s}", ["--method", "flora", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.0e-5", "--patience", "4"], target_suite="batch1_aligned")
+            add(f"mistral7b_secpfl_v3_r44_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.4375", "--lr", "1.0e-5", "--alpha_f", "0.005"], target_suite="batch1_aligned")
+            add(f"mistral7b_capfl_true_s{s}", ["--method", "capfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "1.0e-5", "--alpha_f", "0.003"], target_suite="batch1_aligned")
+            add(f"mistral7b_flora_r32_s{s}", ["--method", "flora", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.0e-5"], target_suite="batch1_aligned")
             for m in ["fedex_lora", "fedit"]:
-                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5", "--patience", "4"], target_suite="batch1_aligned")
+                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5"], target_suite="batch1_aligned")
 
     elif suite == "batch1_mistral_tail_B":
-        # Balanced 2-GPU Mistral-7B s43 tail (GPU 5): remaining 2 baselines with lossless patience=4
+        # Remaining Mistral baselines for the second worker.
         for s in seeds:
             for m in ["ffa_lora", "lora_fair"]:
-                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5", "--patience", "4"], target_suite="batch1_aligned")
+                add(f"mistral7b_{m}_s{s}", ["--method", m, "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--lr", "1.0e-5"], target_suite="batch1_aligned")
 
     elif suite == "batch1_multiseed_gap":
         # Table IV reuses ablation_base from batch2_ablation for Llama FedIT.
@@ -117,9 +116,7 @@ def build_jobs(suite: str, seeds: list, rounds: int):
             add(f"llama3b_flora_r32_lr1p5e5_s{s}", ["--method", "flora", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "32", "--lr", "1.5e-5"], target_suite="batch1_aligned")
 
     elif suite == "batch1_secpfl_lrtune":
-        # Specialized learning-rate optimization for SecPFL (both Llama-3.2-3B & Mistral-7B)
-        # Llama-3.2-3B: sparse-rank LR boost (7.0e-5, 8.5e-5) with alpha_f=0.001
-        # Mistral-7B: Paper Table III sweet-spot LR (7.5e-6, 6.0e-6) with alpha_f=0.008 to prevent R3 over-confidence
+        # Sweep the learning rate independently for each backbone.
         for s in seeds:
             add(f"llama3b_secpfl_lr7e5_s{s}", ["--method", "secpfl", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "7.0e-5", "--alpha_f", "0.001"], target_suite="batch1_aligned")
             add(f"mistral7b_secpfl_lr7p5e6_s{s}", ["--method", "secpfl", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--base_ratio", "0.3125", "--lr", "7.5e-6", "--alpha_f", "0.008"], target_suite="batch1_aligned")
@@ -186,8 +183,8 @@ def build_jobs(suite: str, seeds: list, rounds: int):
             add(f"mistral7b_flora_s{s}", ["--method", "flora", "--model", "mistral7b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "4,8,16,32"])
 
     elif suite == "batch1_priority":
-        # User Priority Batch: Llama-3.2-3B & Mistral-7B missing baselines + NeurIPS 2024 FLoRA + revised SecPFL
-        # Ordered seed-by-seed (42 first, then 41, 43) so complete cross-method coverage appears quickly!
+        # Baselines, FLoRA and SecPFL for both backbones.
+        # Schedule methods in the supplied seed order.
         for s in seeds:
             # --- Llama-3.2-3B ---
             add(f"llama3b_flora_s{s}", ["--method", "flora", "--model", "llama3b", "--seed", str(s), "--rounds", str(rounds), "--dirichlet_alpha", "0.5", "--r_max_tiers", "4,8,16,32"])
@@ -245,7 +242,6 @@ def build_jobs(suite: str, seeds: list, rounds: int):
 
     elif suite == "batch2_ablation_tau2":
         # C4.3 SecAgg tau=2 control group (identical to ablation_full except --tau 2)
-        # Tests whether relaxing shared-rank threshold from tau=3 to tau=2 eliminates the -0.27% utility gap
         for s in seeds:
             add(
                 f"ablation_full_tau2_s{s}",
@@ -318,20 +314,6 @@ def build_jobs(suite: str, seeds: list, rounds: int):
     return jobs
 
 
-def completed_run(out_dir, extra):
-    result = out_dir / "results.json"
-    if not result.is_file():
-        return False
-    # Older ablation_base runs share the output name but used a different LR.
-    if "--lr" in extra:
-        requested = float(extra[extra.index("--lr") + 1])
-        stored = json.loads(result.read_text(encoding="utf-8")).get("args", {}).get("lr")
-        if stored is None or float(stored) != requested:
-            raise ValueError(f"{result} has lr={stored}, expected {requested}. "
-                             "Set SECPFL_EXP_ROOT to a new directory.")
-    return True
-
-
 def main():
     p = argparse.ArgumentParser(description="Multi-GPU Parallel Launcher for SecPFL")
     p.add_argument(
@@ -342,7 +324,7 @@ def main():
             "batch1_true_capfl",
             "batch1_centralized",
             "batch1_centralized_v2",
-            "batch1_mistral_secpfl_top1",
+            "batch1_mistral_secpfl_lr",
             "batch1_mistral_fullrank_ms",
             "batch1_llama_secpfl_tau2",
             "batch1_mistral_tail_A",

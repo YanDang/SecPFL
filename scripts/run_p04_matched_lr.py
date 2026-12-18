@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original eight-job matched-LR completion queue from the experiment server.
+"""Eight-job matched-LR completion queue with minimum-loss checkpoint selection.
 
 The journal suite covers all seeds. This subset is for replaying the last
 eight jobs separately. Set GPUS to override the original two-worker allocation.
@@ -10,6 +10,9 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from checkpoint_selection import completed_run
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
@@ -37,8 +40,9 @@ def ts() -> str:
 def main() -> None:
     pending = []
     skipped = []
-    for name, extra in JOBS:
-        if (BASE / name / "results.json").exists():
+    jobs = {name: args + ["--select_by", "val_loss", "--patience", "10"] for name, args in JOBS}
+    for name, extra in jobs.items():
+        if completed_run(BASE / name, extra):
             skipped.append(name)
         else:
             pending.append((name, extra))
@@ -64,7 +68,7 @@ def main() -> None:
         while pending:
             name, extra = pending.pop(0)
             out_dir = BASE / name
-            if (out_dir / "results.json").exists():
+            if completed_run(out_dir, extra):
                 done.append(name)
                 print(f"[{ts()}] [SKIP  GPU {g}] {name} (results.json already exists)", flush=True)
                 continue
@@ -90,7 +94,7 @@ def main() -> None:
                 lf.close()
                 del running[g]
                 dt = (time.time() - t0) / 60.0
-                if rc == 0 and (BASE / name / "results.json").exists():
+                if rc == 0 and completed_run(BASE / name, jobs[name]):
                     done.append(name)
                     print(f"[{ts()}] [DONE  GPU {g}] {name} ({dt:.1f} min) [{len(done)}/{len(JOBS)}]", flush=True)
                 else:
