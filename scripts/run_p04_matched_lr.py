@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from checkpoint_selection import completed_run
+from checkpoint_selection import completed_run, selection_args
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
@@ -40,7 +40,7 @@ def ts() -> str:
 def main() -> None:
     pending = []
     skipped = []
-    jobs = {name: args + ["--select_by", "val_loss", "--patience", "10"] for name, args in JOBS}
+    jobs = {name: args + selection_args() for name, args in JOBS}
     for name, extra in jobs.items():
         if completed_run(BASE / name, extra):
             skipped.append(name)

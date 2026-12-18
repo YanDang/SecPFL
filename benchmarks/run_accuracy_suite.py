@@ -15,7 +15,7 @@ from pathlib import Path
 PYTHON_BIN = sys.executable
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
-from checkpoint_selection import completed_run
+from checkpoint_selection import completed_run, selection_args
 
 MAIN_PY = str(REPO_ROOT / "src" / "main.py")
 EXP_ROOT = Path(os.environ.get("SECPFL_EXP_ROOT", str(REPO_ROOT / "experiments")))
@@ -27,7 +27,7 @@ def build_jobs(suite: str, seeds: list, rounds: int):
     def add(name, extra_args, target_suite=None):
         out_dir = EXP_ROOT / (target_suite or suite) / name
         # Apply the same checkpoint metric and stopping patience across models and seeds.
-        jobs.append((name, out_dir, extra_args + ["--select_by", "val_loss", "--patience", "10"]))
+        jobs.append((name, out_dir, extra_args + selection_args()))
 
     if suite == "batch1_true_capfl":
         # True ACM WWW 2026 CA-PFL (mlp_warm=False, gamma_warm=False, encrypt=False)

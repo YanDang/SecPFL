@@ -45,9 +45,9 @@ from secagg_protocol import (
 
 # Exact per-rank parameter count (A[n,:] + B[:,n]) across all layers of each backbone:
 # Llama-3.2-3B: 28 layers * (q_proj: 3072+3072=6144, v_proj: 3072+1024=4096) -> 10240 per layer -> 286,720 params/rank
-#   Total r=32: 286,720 * 32 = 9,175,040 params (35.00 MB fp32)
+#   Total r=32: 286,720 * 32 = 9,175,040 params (35.00 MiB fp32)
 # Mistral-7B-v0.3: 32 layers * (q_proj: 4096+4096=8192, v_proj: 4096+1024=5120) -> 13312 per layer -> 425,984 params/rank
-#   Total r=32: 425,984 * 32 = 13,631,488 params (52.00 MB fp32)
+#   Total r=32: 425,984 * 32 = 13,631,488 params (52.00 MiB fp32)
 MODEL_SPECS = {
     "llama3b": {
         "name": "Llama-3.2-3B",
@@ -261,7 +261,7 @@ def bench_single_client_protocol(
             err = float((rec_sum - (u0 + u1)).abs().max().item())
             max_err_list.append(err)
 
-    # Exact per-client uplink communication payload (MB):
+    # Exact per-client uplink communication payload (MiB):
     # Ciphertext (int32 = 4B/elem) + 2*eff_k Shamir shares (32B each) + 1 EC public key (91B)
     lora_mb = lora_elems * 4.0 / (1024.0 ** 2)
     ctrl_mb = ctrl_elems * 4.0 / (1024.0 ** 2)
@@ -362,7 +362,7 @@ def main():
             print(
                 f"  [{spec['name']}] {label:38s} | r={r_act:2d}/32, k={k_d:2d}, t_rec={t_r:2d} | "
                 f"Client={res['client_total_ms']:8.2f}+/-{res['client_total_std']:5.2f} ms "
-                f"({res['speedup_vs_complete_dense']:5.2f}x) | Up={res['total_mb']:5.2f} MB | err={res['max_recon_err']:.1e}"
+                f"({res['speedup_vs_complete_dense']:5.2f}x) | Up={res['total_mb']:5.2f} MiB | err={res['max_recon_err']:.1e}"
             )
 
     # ------------------------------------------------------------------
@@ -424,8 +424,8 @@ def main():
 
         all_results["exp2_scaling"].extend([res_cg, res_sp])
         print(
-            f"  [N={N:3d}, t={t_col}] Complete-Dense (k={N-1:2d}): {res_cg['client_total_ms']:8.2f} ms (key={res_cg['key_neg_ms']:5.2f} ms, Up={res_cg['total_mb']:5.2f} MB)"
-            f"  vs  SecPFL (k={k_harary:2d}): {res_sp['client_total_ms']:7.2f} ms (key={res_sp['key_neg_ms']:5.2f} ms, Up={res_sp['total_mb']:5.2f} MB) => {res_sp['speedup_vs_cg']:6.2f}x"
+            f"  [N={N:3d}, t={t_col}] Complete-Dense (k={N-1:2d}): {res_cg['client_total_ms']:8.2f} ms (key={res_cg['key_neg_ms']:5.2f} ms, Up={res_cg['total_mb']:5.2f} MiB)"
+            f"  vs  SecPFL (k={k_harary:2d}): {res_sp['client_total_ms']:7.2f} ms (key={res_sp['key_neg_ms']:5.2f} ms, Up={res_sp['total_mb']:5.2f} MiB) => {res_sp['speedup_vs_cg']:6.2f}x"
         )
 
     # ------------------------------------------------------------------
@@ -450,7 +450,7 @@ def main():
         all_results["exp3_overlap"].append(res)
         print(
             f"  [Overlap={pct:3d}% | r={r_act:2d}/32] Client={res['client_total_ms']:7.2f}+/-{res['client_total_std']:5.2f} ms | "
-            f"Server={res['server_agg_ms']:7.2f} ms | Up={res['total_mb']:5.2f} MB"
+            f"Server={res['server_agg_ms']:7.2f} ms | Up={res['total_mb']:5.2f} MiB"
         )
 
     # ------------------------------------------------------------------
@@ -498,7 +498,7 @@ def main():
         f"- **Primitives**: `{hw['ecdh_curve']}` + `{hw['kdf']}` + `{hw['prg']}` + `{hw['sss_field']}` over `{hw['modulus']}` (scale `2^18`)",
         "",
         "## Table 1: Decoupling Topology Speedup vs. Sparsity Speedup (C4.5, N=50, t=2, Theorem 1/2 Compliant)",
-        "| Backbone | Scheme | Active Ranks | Degree $k_{\\text{deg}}$ | Key Neg. (ms) | Client Mask (ms) | Client Total (ms) | Speedup | Server Agg (ms) | Uplink (MB) | Max Err |",
+        "| Backbone | Scheme | Active Ranks | Degree $k_{\\text{deg}}$ | Key Neg. (ms) | Client Mask (ms) | Client Total (ms) | Speedup | Server Agg (ms) | Uplink (MiB) | Max Err |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in all_results["exp1_decoupling"]:
@@ -512,7 +512,7 @@ def main():
     md_lines += [
         "",
         "## Table 2: Client Population Scaling (C3.6, Llama-3.2-3B)",
-        "| $N$ | Scheme | Degree $k_{\\text{deg}}$ | Key Neg. (ms) | SSS Gen (ms) | Client Mask (ms) | Client Total (ms) | Speedup | Server Agg (ms) | Uplink (MB) | Meta (KB) |",
+        "| $N$ | Scheme | Degree $k_{\\text{deg}}$ | Key Neg. (ms) | SSS Gen (ms) | Client Mask (ms) | Client Total (ms) | Speedup | Server Agg (ms) | Uplink (MiB) | Meta (KiB) |",
         "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in all_results["exp2_scaling"]:
@@ -525,7 +525,7 @@ def main():
     md_lines += [
         "",
         "## Table 3: Active-Rank Overlap Ratio Sweep (C3.6, Llama-3.2-3B, N=50, k=14, t=2)",
-        "| Overlap (%) | Active Ranks | Client Total (ms) | Server Agg (ms) | LoRA (MB) | Ctrl (MB) | Total Uplink (MB) |",
+        "| Overlap (%) | Active Ranks | Client Total (ms) | Server Agg (ms) | LoRA (MiB) | Ctrl (MiB) | Total Uplink (MiB) |",
         "|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in all_results["exp3_overlap"]:

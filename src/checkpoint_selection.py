@@ -5,10 +5,19 @@ import math
 from pathlib import Path
 
 
+SELECTION_METRIC = "val_loss"
+DEFAULT_PATIENCE = 10
+
+
+def selection_args():
+    """Use the trainer defaults in every benchmark and matched-rate run."""
+    return ["--select_by", SELECTION_METRIC, "--patience", str(DEFAULT_PATIENCE)]
+
+
 class MinimumLoss:
     """Keep the first strictly lowest validation loss and stop after a plateau."""
 
-    def __init__(self, patience=10):
+    def __init__(self, patience=DEFAULT_PATIENCE):
         if patience < 1:
             raise ValueError("patience must be positive")
         self.patience = patience
@@ -35,7 +44,7 @@ class MinimumLoss:
 
 def check_selection(args, rounds, best_round, source):
     """Reject missing metadata or a checkpoint selected with a different rule."""
-    if args.get("select_by") != "val_loss" or not rounds:
+    if args.get("select_by") != SELECTION_METRIC or not rounds:
         raise ValueError(f"{source}: missing loss-selection evidence or incompatible metric. "
                          "Use a fresh output directory for a new run.")
     tracker = MinimumLoss()

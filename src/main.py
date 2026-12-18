@@ -45,7 +45,7 @@ from baselines import (
     apply_residual_correction_to_state,
     compute_cross_term_discrepancy,
 )
-from checkpoint_selection import MinimumLoss, read_saved_run
+from checkpoint_selection import DEFAULT_PATIENCE, SELECTION_METRIC, MinimumLoss, read_saved_run
 from capfl_client_training import CAFLClient
 from capfl_dynamic_sparsification import partition_shared_and_local_updates
 from capfl_final_test import run_evaluation
@@ -510,8 +510,8 @@ def build_arg_parser():
     p.add_argument("--use_rff_controller", action="store_true", default=True)
     p.add_argument("--residual_correction", action="store_true", default=False,
                    help="Fold exact LoRA cross-term residual into base weights (C2.3 ablation)")
-    p.add_argument("--patience", type=int, default=10)
-    p.add_argument("--select_by", default="val_loss", choices=["val_loss"],
+    p.add_argument("--patience", type=int, default=DEFAULT_PATIENCE)
+    p.add_argument("--select_by", default=SELECTION_METRIC, choices=[SELECTION_METRIC],
                    help="Use minimum validation loss for all methods. Accuracy is logged separately.")
     p.add_argument("--client_eval", action="store_true", default=True)
     p.add_argument("--no_client_eval", dest="client_eval", action="store_false")
@@ -1010,7 +1010,7 @@ def main():
             dt = time.time() - t0
             print(
                 f"  [R{round_idx+1}] val_loss={val_loss:.4f} | val_acc={val_acc:.2f}% | "
-                f"up={comm_mb:.2f}MB | down={downlink_mb:.2f}MB | cross_err={cross_err:.4f} | time={dt:.1f}s"
+                f"up={comm_mb:.2f} MiB | down={downlink_mb:.2f} MiB | cross_err={cross_err:.4f} | time={dt:.1f}s"
             )
 
             # Per-round variational & active-rank trace stats

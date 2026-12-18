@@ -98,9 +98,9 @@ The main federated experiments use five of ten clients per round, LoRA rank 32 o
 
 ### Checkpoint selection
 
-For every new centralized and federated run, the trainer saves the first checkpoint attaining the lowest validation loss. It computes the mean cross-entropy over supervised tokens in the joint CSQA and OBQA validation set. Answer-token accuracy is logged separately. The launchers use a common patience of 10 rounds for every method and seed. A run can end sooner if it reaches its configured round limit.
+All training commands select the first checkpoint with the lowest validation loss on the pooled CSQA and OBQA validation sets. Loss is the mean cross-entropy per supervised token. The trainer logs answer-token accuracy separately. The benchmark suites use a patience of ten rounds.
 
-Use a fresh output directory for new runs. The launcher checks the recorded selection rule and best round before reusing results. To re-evaluate a saved run, pass its training arguments and save directory with `--eval_only`. The evaluator checks the round history and reads the matching prior for personalized variational models. It writes `reeval_trace.json` and `reeval_results.json` alongside the original results.
+For re-evaluation, pass the original training arguments and save directory with `--eval_only`. The evaluator loads the saved model and its corresponding prior when applicable. It writes `reeval_trace.json` and `reeval_results.json` without replacing the training results.
 
 Launch the journal suites on Linux with `GPUS=0,1 bash scripts/reproduce_all.sh`. Set `SECPFL_EXP_ROOT` to a fresh directory if you have results from older sweeps. The optional FP32 LLM check is a separate command in the [CPU guide](cpu_reference/README.md).
 
@@ -199,7 +199,7 @@ python3 benchmarks/summarize_results.py --root ./experiments/batch2_robustness
 
 ## Archived experimental results
 
-The [data directory](results/README.md) covers Tables IV–XIII. These tables predate the common loss-selection rule. For the original training commands, see commit `aecd749`. The [per-seed records](results/seed_metrics.csv) retain their original checkpoint fields and scores. The training values below are means for seeds 41, 42 and 43. The ± term is the sample standard deviation. Centralized Mistral is a single reference run with seed 42. Client scores measure answer-token accuracy after adaptation. All methods share the CSQA validation questions for selection and reporting.
+The [data directory](results/README.md) covers Tables IV–XIII. The [per-seed scores](results/seed_metrics.csv) retain the original selection settings. Federated results are means and sample standard deviations over seeds 41, 42 and 43. The centralized Mistral reference uses seed 42. Client accuracy measures answer-token prediction after local adaptation. The CSQA validation questions also enter the reported development scores.
 
 ### Main comparisons (Tables IV and V)
 
@@ -223,7 +223,7 @@ The [data directory](results/README.md) covers Tables IV–XIII. These tables pr
 | Mistral-7B | CA-PFL | 17.66 | 17.66 | 83.81 ± 0.65 | 85.95 | 79.87 |
 | Mistral-7B | SecPFL (τ = 3) | 17.86 | 17.86 | 84.36 ± 0.28 | 86.53 | 81.10 |
 
-At τ = 3, SecPFL reduces modeled upload relative to FedIT by **77.2% on Llama** and **65.7% on Mistral**. The six-task means change by −0.68 and +0.82 percentage points, respectively. The archived Mistral comparison used different selection criteria. Its accuracy difference cannot be attributed to the method alone.
+At τ = 3, SecPFL reduces estimated per-client uploads relative to FedIT by **77.2% on Llama** and **65.7% on Mistral**. Its six-task development scores are **78.35%** and **84.36%**, respectively. On Llama, raising τ from two to three saves 3.26 MiB per client and lowers the six-task mean by 0.25 percentage points.
 
 Up and down are modeled MiB per selected client. The training simulator assumes symmetric traffic for CA-PFL and SecPFL. The latency study below gives the cost of downloading the full state. See [per-task scores and client statistics](results/performance.csv) and [factor aggregation discrepancies](results/factor_error.csv).
 

@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from checkpoint_selection import check_selection
+from checkpoint_selection import SELECTION_METRIC, check_selection
 
 
 def fmt_ms(vals):
@@ -47,7 +47,7 @@ def main():
             if args.use_aligned and afile.exists():
                 with open(afile, "r", encoding="utf-8") as af:
                     adata = json.load(af)
-                if (adata.get("select_by") != "val_loss" or adata.get("best_round") != data["best_round"]
+                if (adata.get("select_by") != SELECTION_METRIC or adata.get("best_round") != data["best_round"]
                         or adata.get("benchmarks_orig") != data.get("benchmarks")):
                     raise ValueError(f"{afile} does not match the selected checkpoint and scores")
                 data["benchmarks"] = adata["benchmarks_aligned"]
@@ -61,14 +61,14 @@ def main():
                 in_progress.append(
                     f"  [INCOMPLETE] {run_dir.name}: round={last['round']} | "
                     f"val_loss={float(last['val_loss']):.4f} | val_acc={float(last['val_acc']):.2f}% | "
-                    f"up={float(last['comm_mb']):.2f}MB | down={float(last['downlink_mb']):.2f}MB"
+                    f"up={float(last['comm_mb']):.2f} MiB | down={float(last['downlink_mb']):.2f} MiB"
                 )
             else:
                 in_progress.append(f"  [STARTING] {run_dir.name}: waiting for round 1...")
 
     if groups:
         header = (
-            "| Method | Seeds | Up(MB) | Down(MB) | BoolQ | WinoG | ARC-e | ARC-c | "
+            "| Method | Seeds | Up (MiB) | Down (MiB) | BoolQ | WinoG | ARC-e | ARC-c | "
             "CSQA | OBQA | Avg | PFL Mean | Var(sigma^2) | CrossErr | BestR |"
         )
         sep = "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"

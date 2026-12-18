@@ -489,7 +489,7 @@ class SecPFLCryptoOrchestrator:
                 aggregated_deltas[name] = dequantize_mod32(sum_cipher, self.scale) / max(W_U, 1e-12)
 
         n_surv = max(len(surviving), 1)
-        # Per-client average uplink payload in MB (int32 = 4 bytes per element + Shamir shares 32 bytes each + PK 91 bytes)
+        # Per-client average uplink payload in MiB (int32 = 4 bytes per element + Shamir shares 32 bytes each + PK 91 bytes)
         lora_mb_per_client = (total_lora_cipher_elems / n_surv) * 4.0 / (1024.0 ** 2)
         ctrl_mb_per_client = (total_ctrl_cipher_elems / n_surv) * 4.0 / (1024.0 ** 2)
         meta_mb_per_client = (
