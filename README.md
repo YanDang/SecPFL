@@ -98,7 +98,7 @@ The main federated experiments use five of ten clients per round, LoRA rank 32 o
 
 ### Checkpoint selection
 
-All training commands select the first checkpoint with the lowest validation loss on the pooled CSQA and OBQA validation sets. Loss is the mean cross-entropy per supervised token. The trainer logs answer-token accuracy separately. The benchmark suites use a patience of ten rounds.
+All current training commands use `--select_by val_loss`. The trainer selects the earliest checkpoint attaining the minimum mean cross-entropy per supervised token on the pooled CSQA and OBQA validation sets. It logs answer-token accuracy (`val_acc`) separately. The benchmark suites use a patience of ten rounds.
 
 For re-evaluation, pass the original training arguments and save directory with `--eval_only`. The evaluator loads the saved model and its corresponding prior when applicable. It writes `reeval_trace.json` and `reeval_results.json` without replacing the training results.
 
@@ -199,7 +199,7 @@ python3 benchmarks/summarize_results.py --root ./experiments/batch2_robustness
 
 ## Archived experimental results
 
-The [data directory](results/README.md) covers Tables IV–XIII. The [per-seed scores](results/seed_metrics.csv) retain the original selection settings. Federated results are means and sample standard deviations over seeds 41, 42 and 43. The centralized Mistral reference uses seed 42. Client accuracy measures answer-token prediction after local adaptation. The CSQA validation questions also enter the reported development scores.
+The [data directory](results/README.md) covers Tables IV–XIII. The [per-seed scores](results/seed_metrics.csv) include the checkpoint criterion for each entry. See the [selection notes](results/README.md#checkpoint-selection) for the archived Mistral runs. Federated results are means and sample standard deviations over seeds 41, 42 and 43. The centralized Mistral reference uses seed 42. Client accuracy measures answer-token prediction after local adaptation. The CSQA validation questions also enter the reported development scores.
 
 ### Main comparisons (Tables IV and V)
 

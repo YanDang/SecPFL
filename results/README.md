@@ -22,10 +22,17 @@ These files contain the reported numerical results and selected-checkpoint metri
 
 - The `table` column distinguishes main, tiered-budget, ablation, semantic heterogeneity and dropout experiments. In `performance.csv`, rows labeled IV also include the Table V client statistics where available. The five task columns other than CSQA are BoolQ, WinoGrande, ARC-Easy, ARC-Challenge and OBQA. `six_task` is the unweighted mean of all six multiple-choice accuracies. All methods train on CSQA and OBQA. The CSQA validation items also enter checkpoint selection, so results involving this split are development measures.
 - Scores are percentages, variances are in squared percentage points and `_sd` denotes the sample standard deviation across seeds. For each configuration, aggregate the recorded per-seed score directly to avoid rounding the individual tasks twice. The centralized Mistral reference has only seed 42. The other main and budget configurations use 41, 42 and 43.
-- `selection_field` records the archived checkpoint criterion. In Table IV, centralized LoRA and SecPFL on Mistral report `val_acc`. `unspecified` indicates a missing field. Current training commands use `val_loss` for all methods.
 - `client_mean` and `client_min` summarize client answer-token accuracy after two local adaptation epochs. `client_variance` weights clients equally. The weighted variance uses local evaluation-set sizes. The weighted columns come from the reported tables. The seed export contains aggregate client metrics only.
 - The 115 entries comprise 73 main and tiered-budget entries, 21 ablation entries, 18 semantic heterogeneity entries and 3 dropout stress entries. Some tables share runs. In particular, Llama FedIT in Table IV uses the same three dense controls as Table VIII. Count these once if pooling results.
 - Tables VIII and IX use the restrictive initial Gamma prior (shape 0.01, rate 100) for the variational variants. Warm-up changes both controller initialization and the prior. In the separate dropout stress study, seed 42 uses ten Llama clients, threshold 5 and 1, 2 or 3 exclusions per round. There is no matched zero-dropout control.
+
+## Checkpoint selection
+
+The current trainer selects the earliest round with minimum validation loss (`val_loss`) for every method. It logs validation accuracy (`val_acc`) separately.
+
+In [seed_metrics.csv](seed_metrics.csv), `selection_field` gives the criterion for the reported checkpoint. The [original export](https://github.com/YanDang/SecPFL/blob/1b2deaa91e89478507418e65d81dafbd8475f505/results/seed_metrics.csv) lacked this field for 35 entries. We filled these entries with `val_loss` after checking that each selected round was the first minimum in its validation loss history. This metadata correction leaves all rounds and scores unchanged.
+
+Four archived Table IV entries record `val_acc` for Mistral-7B. The centralized LoRA checkpoint also minimizes validation loss. For SecPFL (τ = 3, seeds 41–43), the two criteria select different rounds.
 
 ## Communication and checks
 
